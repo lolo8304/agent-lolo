@@ -678,3 +678,97 @@ test('CLI overrides are temporary and never rewrite env files or persist verbosi
     assert.equal(await readFile(join(state, '.env'), 'utf8'), homeContent);
   } finally { await session.dispose(); await fixture.close(); await rm(root, { recursive: true, force: true }); }
 });
+
+for (const mode of ['off', 'simple', 'strict'] as const) {
+  test(`--model and --guard-rails=${mode} override environment for one run without being saved`, { timeout: 15000 }, async () => {
+    const root = await mkdtemp(join(tmpdir(), `harness-run-overrides-${mode}-`));
+    const state = join(root, 'home');
+    const project = join(root, '.harness', '.env');
+    const normal = join(root, 'ordinary.txt');
+    const sensitive = join(root, '.ssh', 'id_ed25519');
+    const deleted = join(root, 'keep.txt');
+    const projectContent = 'MODEL=project-default:latest\nGUARD_RAILS=simple\nVERBOSE=0\nPHASES=0\nCONTEXT_STRATEGY=none\n';
+    const homeContent = 'MODEL=home-default:latest\nGUARD_RAILS=simple\n';
+    await mkdir(state);
+    await mkdir(join(root, '.harness'));
+    await mkdir(join(root, '.ssh'));
+    await writeFile(project, projectContent);
+    await writeFile(join(state, '.env'), homeContent);
+    await writeFile(normal, 'ordinary output');
+    await writeFile(sensitive, 'synthetic protected output');
+    await writeFile(deleted, 'must not delete');
+    const fixture = await modelServer({
+      ordinary: { tool: 'read_file', path: normal },
+      sensitive: { tool: 'read_file', path: sensitive },
+      delete: { tool: 'delete_file', path: deleted },
+    });
+    const configuredModel = 'environment-default:latest';
+    const configuredGuard = mode === 'off' ? 'strict' : 'off';
+    const env = { ...process.env, HARNESS_HOME: state, MODEL: configuredModel, GUARD_RAILS: configuredGuard, OLLAMA_BASE_URL: fixture.url, VERBOSE: '0', PHASES: '0', CONTEXT_STRATEGY: 'none' };
+    let session = new CLISession(root, env, ['--model', MODEL, '--guard-rails', mode]);
+    const turn = async (question: string, approval: 'user' | 'approval' | 'deletion', answer?: string) => {
+      const start = session.text.length;
+      session.send(question);
+      assert.equal(await session.nextPrompt(start), approval);
+      if (answer) { session.send(answer); await session.nextPrompt(session.text.length); }
+    };
+    try {
+      await session.nextPrompt(0);
+      assert.ok(session.text.includes(`Local agent: ${MODEL}`));
+      assert.equal(session.errors.includes('DANGER: GUARD_RAILS=off'), mode === 'off');
+      await turn('ordinary', mode === 'strict' ? 'approval' : 'user', mode === 'strict' ? '1' : undefined);
+      assert.equal(fixture.results.get('ordinary')?.is_error, undefined);
+      await turn('sensitive', mode === 'off' ? 'user' : 'approval', mode === 'off' ? undefined : '3');
+      assert.equal(Boolean(fixture.results.get('sensitive')?.is_error), mode !== 'off');
+      await turn('delete', 'deletion', '3');
+      await access(deleted);
+      assert.equal(fixture.results.get('delete')?.is_error, true);
+      assert.ok(fixture.requests.every(request => request.model === MODEL));
+      assert.equal(await session.exit(), 0);
+      assert.equal(await readFile(project, 'utf8'), projectContent);
+      assert.equal(await readFile(join(state, '.env'), 'utf8'), homeContent);
+      const saved = JSON.parse(await readFile(join(state, 'sessions', await savedSessionId(state), 'context.json'), 'utf8'));
+      assert.equal(saved.model, configuredModel, 'temporary model selection must not become a saved default');
+      assert.equal(saved.guardRails, undefined);
+      assert.equal(saved['guard-rails'], undefined);
+      assert.equal(JSON.stringify(saved).includes(MODEL), false);
+      // Without the guard flag, the next process uses its original environment again.
+      session = new CLISession(root, env, ['--model', MODEL]);
+      await session.nextPrompt(0);
+      assert.equal(session.errors.includes('DANGER: GUARD_RAILS=off'), configuredGuard === 'off');
+      assert.equal(await session.exit(), 0);
+      // Without a model flag, the original (uninstalled) environment model is checked.
+      session = new CLISession(root, env);
+      assert.equal(await session.waitForExit(3000), 1);
+      assert.ok(session.errors.includes(configuredModel));
+      assert.match(session.errors, /not installed/);
+      assert.equal(await readFile(project, 'utf8'), projectContent);
+      assert.equal(await readFile(join(state, '.env'), 'utf8'), homeContent);
+      assert.deepEqual(fixture.errors, []);
+    } finally { await session.dispose(); await fixture.close(); await rm(root, { recursive: true, force: true }); }
+  });
+}
+
+test('the CLI adds repository agent.md guidance in none, own and ollama context strategies', { timeout: 15000 }, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'harness-agent-md-context-'));
+  const directive = 'CLI_GUIDANCE_SENTINEL: prefer TypeScript and verify the result.';
+  await writeFile(join(root, 'agent.md'), directive);
+  const fixture = await modelServer({ hello: {} });
+  try {
+    for (const strategy of ['none', 'own', 'ollama']) {
+      const session = new CLISession(root, { ...process.env, HARNESS_HOME: join(root, `state-${strategy}`), MODEL, OLLAMA_BASE_URL: fixture.url, GUARD_RAILS: 'simple', PHASES: '0', CONTEXT_STRATEGY: strategy, VERBOSE: '0' });
+      try {
+        await session.nextPrompt(0);
+        const start = session.text.length;
+        session.send('hello');
+        await session.nextPrompt(start);
+        const request = fixture.requests.at(-1)!;
+        assert.match(request.system as string, /CLI_GUIDANCE_SENTINEL/);
+        assert.match(request.system as string, /does not grant tool permissions/);
+        assert.equal(request.messages[0].content, 'hello');
+        assert.equal(await session.exit(), 0);
+      } finally { await session.dispose(); }
+    }
+    assert.deepEqual(fixture.errors, []);
+  } finally { await fixture.close(); await rm(root, { recursive: true, force: true }); }
+});

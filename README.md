@@ -40,7 +40,29 @@ No sudo is needed with a user-managed Node installation. Keep this checkout avai
 
 The CLI creates `$HOME/.harness` on first startup and prints `Created harness directory: ...`. It copies packaged defaults to `.env` and `allow-simple-tools.txt` only when missing, preserving your edits. All later approvals, credentials and sessions live there. It never copies repository secrets. Unix state directories **and files** use owner-only `0700` (rwx), including the file execute bit explicitly requested for this project. Windows permissions depend on the account's filesystem ACLs; POSIX modes do not enforce Windows ACLs. Symlinks, hard-linked state files and foreign-owned state are rejected.
 
-Edit `$HOME/.harness/.env` for global defaults. An existing project `.harness/.env` overrides home defaults; explicit environment variables take precedence over both. Startup identifies loaded files and suggests where to create project settings. `npm start` additionally preloads the checkout's root `.env` into the environment. The installed CLI does not load a repository root `.env` automatically. Set `HARNESS_HOME` in the process environment to override the state directory. New `.env` files use the exact values in `.env.example` (including `MODEL=qwen3.5:9b` and `VERBOSE=0`); existing configuration files are never replaced.
+Edit `$HOME/.harness/.env` for global defaults. An existing project `.harness/.env` overrides home defaults; explicit environment variables take precedence over both, and CLI overrides take precedence over the environment. Startup identifies loaded files and suggests where to create project settings. `npm start` additionally preloads the checkout's root `.env` into the environment. The installed CLI does not load a repository root `.env` automatically. Set `HARNESS_HOME` in the process environment to override the state directory. New `.env` files use the exact values in `.env.example` (including `MODEL=qwen3.5:9b` and `VERBOSE=0`); existing configuration files are never replaced.
+
+## Command-line overrides
+
+```sh
+lolo-agent-harness --model qwen3.5:9b --guard-rails strict
+npm run start -- --model qwen3.5:9b --guard-rails simple --streaming -vv
+```
+
+Use `--` after `npm run start` to forward arguments to the harness.
+
+| Option | Overrides | Accepted values |
+| --- | --- | --- |
+| `--model <name>` | `MODEL` | A nonempty local Ollama model name, such as `qwen3.5:9b` |
+| `--guard-rails <mode>` | `GUARD_RAILS` | `off`, `simple`, or `strict` |
+| `-v` / `-vv` | `VERBOSE` | Verbosity 1 / 2 |
+| `--streaming` | Regular response mode | Enable streaming and the thinking indicator |
+
+Precedence is **CLI arguments → explicit process environment → project `.harness/.env` → `$HOME/.harness/.env` → built-in defaults**. Values preloaded by `npm start` from the checkout's root `.env` count as process environment.
+
+Overrides apply only to the current invocation, including phase workers. They never rewrite either `.env` file or become saved session settings. A temporary `--model` selection does not replace the session's configured-model metadata; resuming without the flag uses the current environment/configuration. The same applies when selecting another session from the picker during this run.
+
+The selected model is checked against local Ollama before prompting; a missing model fails startup without downloading it. `--guard-rails off` displays the red warning and bypasses normal tool/protected-file approvals, while deletion still requires fresh confirmation. Simple mode asks for protected reads and mutations; strict mode asks for every tool unless an applicable session approval was explicitly granted. Invalid modes or missing argument values are rejected.
 
 ## Sessions and keyboard picker
 

@@ -149,3 +149,32 @@ test('model lifecycle reports the first token once and always finishes after err
   await assert.rejects(agent.runAgent('fail'), /fixture failure/);
   assert.deepEqual(events, ['start', 'first', 'end', 'start', 'end']);
 });
+
+test('lead and phase workers receive project guidance once without adding it to conversation history', async () => {
+  const { mkdtemp, writeFile, rm } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { createGuidanceFeature } = await import('../src/features/guidance/index.ts');
+  const directory = await mkdtemp(join(tmpdir(), 'harness-phase-guidance-'));
+  const directive = 'PROJECT_GUIDANCE_SENTINEL: verify every change.';
+  try {
+    await writeFile(join(directory, 'agent.md'), directive);
+    let calls = 0;
+    const agent = new Agent({ model: 'test', tools: [], phases: true, contextStrategy: 'none', features: [
+      createGuidanceFeature({ directory }),
+      createGuardRailsFeature({ mode: 'off', confirm: async () => 'deny' }),
+    ], createMessage: async request => {
+      assert.equal((JSON.stringify(request.system).match(/PROJECT_GUIDANCE_SENTINEL/g) ?? []).length, 1);
+      assert.doesNotMatch(JSON.stringify(request.messages), /PROJECT_GUIDANCE_SENTINEL/);
+      if (++calls === 1) {
+        await writeFile(join(directory, 'agent.md'), 'Changed after the agent loaded its guidance');
+        return response([{ type: 'tool_use', id: 'guide-phase', name: 'run_phase', input: { name: 'Verify', brief: 'Check the project' } }], 'tool_use');
+      }
+      if (calls === 2) assert.equal(request.messages.length, 1, 'phase history remains fresh');
+      return response([{ type: 'text', text: 'Verified' }]);
+    } });
+    await agent.runAgent('Use a phase');
+    assert.equal(calls, 3);
+    assert.doesNotMatch(JSON.stringify(agent.messages), /PROJECT_GUIDANCE_SENTINEL/);
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});

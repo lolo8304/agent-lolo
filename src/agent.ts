@@ -1,3 +1,4 @@
+import { createGuidanceFeature } from './features/guidance/index.ts';
 import { withCancellation } from './features/cancellation/index.ts';
 import Anthropic from '@anthropic-ai/sdk';
 import { verifyOllama } from './features/ollama/index.ts';
@@ -77,7 +78,16 @@ export class Agent {
       compactAt: options.compactAt ?? Number(process.env.COMPACT_AT ?? 90_000),
       maxResult: options.maxResult ?? Number(process.env.MAX_RESULT ?? 12_000),
     })];
-    const allFeatures = [...context, ...features];
+    const guidance = features.some(feature => feature.name === 'guidance:agent.md') ? [] : [createGuidanceFeature({
+      authorize: async access => {
+        const guards = features.filter(feature => feature.authorizeFile);
+        if (!guards.length) return process.env.GUARD_RAILS === 'off';
+        const call = { name: 'read_file', id: 'guidance:agent.md', input: { path: 'agent.md' } };
+        for (const feature of guards) if (!await feature.authorizeFile!(access, call)) return false;
+        return true;
+      },
+    })];
+    const allFeatures = [...guidance, ...context, ...features];
     const system = options.system ?? CONTEXT.system;
     const tools = options.tools ?? defaultTools;
     const phasesEnabled = options.phases ?? process.env.PHASES === '1';

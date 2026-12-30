@@ -64,3 +64,5 @@ Use local fixtures for files, links, child processes and kubeconfig. Mock remote
 ## Known boundaries
 
 Approval gates are application controls, not a filesystem/process sandbox. Arbitrary shell programs, Git hooks and configured login plugins execute with the user's privileges. Shell deletion detection is conservative pattern recognition, not proof that an arbitrary program cannot delete files. Off mode deliberately permits protected-file access; explicit sensitive-file approval can also expose secrets to the local model. Tokens are stored privately on disk as requested, not in an encrypted vault. Never weaken these disclosures when documenting new harnesses.
+
+CLI model/guard overrides must outrank process environment, project config and home defaults without changing files or saving flag values as session settings. Test all guard modes against conflicting environment settings, protected reads and mandatory deletion approval; test model preflight and next-run fallback.
