@@ -33,7 +33,7 @@ agent-lolo --list
 agent-lolo -s <uuid>
 ```
 
-**Enter** submits; **Shift+Enter** adds a newline. **Option+L** opens sessions, **Option+M** selects and saves a model, and **Option+V** cycles verbosity. Use `/exit`, Ctrl+D or Ctrl+C to quit. Extended shortcuts depend on terminal key reporting.
+**Enter** submits; **Shift+Enter** adds a newline. **Option+L** opens sessions, **Option+M** selects and saves a model, and **Option+V** cycles verbosity at the prompt or during an active turn (except approval prompts). Use `/exit`, Ctrl+D or Ctrl+C to quit. Extended shortcuts depend on terminal key reporting.
 
 Multiline clipboard pastes appear as `{{insert-1}}`, `{{insert-2}}`, etc. Enter expands them and echoes the full prompt as one `input>` console line before sending; the model still receives the original newlines. Pasted newlines never submit the prompt. Single-line pastes stay visible, and the temporary paste store resets after each command.
 

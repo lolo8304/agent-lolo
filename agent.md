@@ -280,7 +280,7 @@ Option+M/extended Ctrl+M invokes the model picker through features/models. Model
 
 ### Live verbosity shortcut
 
-Option+V is a prompt-only action that cycles one process-local level through 0/1/2 and restores pending draft text. sessionPrompt obtains a live level getter for its you>/you verbose>/you verbose2> label. Console features accept a verbosity getter; forks keep that getter so phase output follows the current level without rebuilding the Agent. Initial level comes from -v/-vv or VERBOSE, and no toggle is serialized to configuration or session data.
+Option+V is available at the prompt and during active turns, suspended around approval questions. Active turns use the packet-aware terminal keyboard, consume unrelated input, report `verbosity> N`, and restore keyboard state on completion, failure or cancellation. The shortcut cycles one process-local level through 0/1/2 and restores pending draft text. sessionPrompt obtains a live level getter for its you>/you verbose>/you verbose2> label. Console features accept a verbosity getter; forks keep that getter so phase output follows the current level without rebuilding the Agent. Initial level comes from -v/-vv or VERBOSE, and no toggle is serialized to configuration or session data.
 
 ### First-request diagnostics
 

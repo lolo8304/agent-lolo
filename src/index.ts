@@ -3,7 +3,7 @@ import ansiEscapes from 'ansi-escapes';
 import { createOllamaDiagnostics } from './features/ollama/diagnostics.ts';
 import { pickModel, saveDefaultModel } from './features/models/index.ts';
 import { loadConfiguration } from './features/home/config.ts';
-import { inputAction } from './features/terminal-input/index.ts';
+import { inputAction, promptKeyboard } from './features/terminal-input/index.ts';
 import type { Key } from 'node:readline';
 import { createThinkingFeature } from './features/thinking/index.ts';
 import { formatSession } from './features/sessions/presentation.ts';
@@ -85,18 +85,39 @@ stdin.prependListener('keypress', interruptKey);
 terminal.on('SIGINT', interrupt);
 process.on('SIGINT', interrupt);
 process.on('SIGTERM', terminate);
+let activeKeyboard: (() => Promise<void>) | undefined;
+const stopActiveKeyboard = async () => {
+  const cleanup = activeKeyboard;
+  activeKeyboard = undefined;
+  await cleanup?.();
+};
+const startActiveKeyboard = async () => {
+  if (!stdin.isTTY || shutdown.signal.aborted) return;
+  activeKeyboard = await promptKeyboard(stdin, (_data, action) => {
+    if (action === 'interrupt') interrupt();
+    if (action === 'verbosity') {
+      verbosity = (verbosity + 1) % 3;
+      consoleFeature.write(`verbosity> ${verbosity}`);
+    }
+    // An active turn accepts shortcuts only; never queue text for a later prompt.
+    return true;
+  });
+};
 const guardRails = createGuardRailsFeature({
   mode: GUARD_RAILS,
   policy,
   async confirm(call) {
     // Noninteractive sessions cannot approve potentially destructive calls.
     if (!stdin.isTTY) return 'deny';
-    if (call.fileAccess?.length) consoleFeature.warning(`Protected file access requested:\n\n${call.fileAccess.map(access => `${access.path}: ${access.reason}`).join('\n\n')}`);
-    consoleFeature.write(`Tool permission: ${call.name} (${call.id})\n\n\`\`\`json\n${JSON.stringify(call.input, null, 2)}\n\`\`\``);
-    const answer = await terminal.question(call.alwaysConfirm
-      ? 'Deletion requires approval: [1] allow once, [3] deny (default): '
-      : 'Allow [1] once, [2] always for this session, [3] deny (default): ', { signal: shutdown.signal });
-    return parseGateDecision(answer);
+    await stopActiveKeyboard();
+    try {
+      if (call.fileAccess?.length) consoleFeature.warning(`Protected file access requested:\n\n${call.fileAccess.map(access => `${access.path}: ${access.reason}`).join('\n\n')}`);
+      consoleFeature.write(`Tool permission: ${call.name} (${call.id})\n\n\`\`\`json\n${JSON.stringify(call.input, null, 2)}\n\`\`\``);
+      const answer = await terminal.question(call.alwaysConfirm
+        ? 'Deletion requires approval: [1] allow once, [3] deny (default): '
+        : 'Allow [1] once, [2] always for this session, [3] deny (default): ', { signal: shutdown.signal });
+      return parseGateDecision(answer);
+    } finally { await startActiveKeyboard(); }
   },
 });
 let preloadModel: string | undefined;
@@ -213,7 +234,9 @@ try {
     if (ask === '/exit') break;
     if (!ask) continue;
     try {
-      await agent.runAgent(ask);
+      await startActiveKeyboard();
+      try { await agent.runAgent(ask); }
+      finally { await stopActiveKeyboard(); }
       await session.completeTurn(agent.messages);
     } catch (error) {
       if (shutdown.signal.aborted) break;

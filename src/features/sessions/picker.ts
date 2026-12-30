@@ -14,7 +14,7 @@ export async function pickSession(sessions: readonly Metadata[], input: ReadStre
   return pickItem(sessions.map(session => ({ id: session.id, label: formatSession(session), current: session.id === options.currentId })), input, output, { ...options, title: 'Sessions', noun: 'session', verb: 'resume' });
 }
 
-/** Prompt-only bindings never intercept tool approvals or an executing turn. */
+/** Idle prompt bindings preserve drafts; active-turn verbosity is wired separately by the CLI. */
 export async function sessionPrompt(terminal: Interface, input: ReadStream, choose: () => Promise<string | undefined>, signal?: AbortSignal, chooseModel?: () => Promise<void>, verbosity?: { get: () => number; toggle: () => void }): Promise<{ line?: string; expandedPaste?: boolean; session?: string; exit?: boolean; interrupted?: boolean }> {
   const prompt = () => `\nyou${verbosity?.get() === 1 ? ' verbose' : verbosity?.get() === 2 ? ' verbose2' : ''}> `;
   if (!input.isTTY) return { line: await terminal.question(prompt()) };

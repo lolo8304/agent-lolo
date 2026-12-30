@@ -972,6 +972,64 @@ test('Option+V cycles prompt labels and live verbosity without submitting drafts
   } finally { await session.dispose(); await fixture.close(); await rm(root, { recursive: true, force: true }); }
 });
 
+test('Option+V changes verbosity during an active turn without leaking keys into the next prompt', { timeout: 15000 }, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'harness-running-verbosity-'));
+  const gate = Promise.withResolvers<void>();
+  const path = join(root, 'ordinary.txt');
+  await writeFile(path, 'running toggle output');
+  const fixture = await modelServer({ running: { tool: 'read_file', path } }, { preloadGate: gate.promise });
+  const session = new CLISession(root, { ...process.env, HARNESS_HOME: join(root, 'state'), MODEL, OLLAMA_BASE_URL: fixture.url,
+    GUARD_RAILS: 'simple', PHASES: '0', CONTEXT_STRATEGY: 'none', VERBOSE: '0' });
+  try {
+    await session.nextPrompt(0);
+    const from = session.text.length;
+    session.send('running');
+    // Terminal negotiation marks the active-turn keyboard as ready before inference.
+    await session.continuation(session.stdout.length);
+    for (const [key, level] of [['\u001bv', 1], ['√', 2], ['\u001b[118;3u', 0], ['\u001bv', 1]] as const) {
+      const start = session.text.length;
+      session.sendRaw(key);
+      await session.waitFor(() => session.text.slice(start).includes(`verbosity> ${level}`) ? true : undefined);
+    }
+    gate.resolve();
+    await session.nextPrompt(from);
+    assert.match(session.text.slice(from), /tool> read_file/);
+    assert.ok(session.text.endsWith('you verbose> '));
+    assert.equal(fixture.requests.length, 2);
+    assert.equal(fixture.requests[0].messages.at(-1)!.content, 'running');
+    assert.equal(await session.exit(), 0);
+    assert.deepEqual(fixture.errors, []);
+  } finally { gate.resolve(); await session.dispose(); await fixture.close(); await rm(root, { recursive: true, force: true }); }
+});
+
+test('active verbosity shortcut pauses for approvals and resumes afterward', { timeout: 15000 }, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'harness-approval-verbosity-'));
+  const path = join(root, 'ordinary.txt');
+  await writeFile(path, 'approval toggle output');
+  const fixture = await modelServer({ running: { tool: 'read_file', path } }, { responseDelayMs: 500 });
+  const session = new CLISession(root, { ...process.env, HARNESS_HOME: join(root, 'state'), MODEL, OLLAMA_BASE_URL: fixture.url,
+    GUARD_RAILS: 'strict', PHASES: '0', CONTEXT_STRATEGY: 'none', VERBOSE: '0' });
+  try {
+    await session.nextPrompt(0);
+    let from = session.text.length;
+    session.send('running');
+    assert.equal(await session.nextPrompt(from), 'approval');
+    from = session.text.length;
+    const raw = session.stdout.length;
+    session.sendRaw('\u001bv1\r');
+    await session.continuation(raw);
+    assert.doesNotMatch(session.text.slice(from), /verbosity>/);
+    session.sendRaw('\u001bv');
+    await session.waitFor(() => session.text.slice(from).includes('verbosity> 1') ? true : undefined);
+    await session.nextPrompt(from);
+    assert.ok(session.text.endsWith('you verbose> '));
+    assert.equal(fixture.results.get('running')?.is_error, undefined);
+    assert.match(fixture.results.get('running')?.content as string, /approval toggle output/);
+    assert.equal(await session.exit(), 0);
+    assert.deepEqual(fixture.errors, []);
+  } finally { await session.dispose(); await fixture.close(); await rm(root, { recursive: true, force: true }); }
+});
+
 test('.env verbosity is reflected in the very first prompt without toggling', { timeout: 15000 }, async () => {
   const root = await mkdtemp(join(tmpdir(), 'harness-startup-verbosity-'));
   const fixture = await modelServer({});

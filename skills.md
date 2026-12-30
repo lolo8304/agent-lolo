@@ -111,6 +111,6 @@ CLI model/guard overrides must outrank process environment, project config and h
 
 Model-picker choices explicitly persist MODEL in the home env file and current session; CLI flags stay ephemeral. Preserve draft/history when changing models. Deleting an active session must reset its Agent so later checkpoints cannot resurrect it. Guidance snapshots are session context, not synthetic Q&A messages; never let guidance create an early saved session or override authorization.
 
-Option+V changes only process-local verbosity; use a shared getter for console/phase features and render the matching prompt label. Preserve draft and continuation lines, and never intercept this shortcut during approvals or write it into config/session data.
+Option+V works at the prompt and during active turns, with packet-aware keyboard cleanup and suspension around approval questions. It changes only process-local verbosity; use a shared getter for console/phase features and render the matching prompt label. Preserve draft and continuation lines, and never intercept this shortcut during approvals or write it into config/session data.
 
 Tool-round limits use CLI `MAX_TOOL_ROUNDS` (default 10) or programmatic `maxToolRounds`, validated as positive safe integers. Preserve complete assistant/result batches and checkpoints when pausing after the last permitted batch; never roll back a limit pause or make an extra model request. New prompts reset the counter; phase workers inherit the configured limit with their own counters while sharing root model/token budgets.
