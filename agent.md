@@ -1,4 +1,6 @@
-# Agent architecture and design
+# agent-lolo architecture and design
+
+The repository is `https://github.com/lolo8304/agent-lolo.git`. The npm package and installed CLI are named `agent-lolo`; the executable entry point is `bin/agent-lolo.js`.
 
 ## Runtime and configuration
 
@@ -215,7 +217,7 @@ Security hardening also replaces the entire GitHub subprocess environment after 
 
 ## Global entry, home state and sessions
 
-`bin/lolo-agent-harness.js` is the npm bin entry and enforces Node 26. `npm run install:global` uses `npm install --global .`. Tools retain the invocation working directory; package code and default templates are located relative to module URLs.
+`bin/agent-lolo.js` is the npm bin entry and enforces Node 26. `npm run install:global` uses `npm install --global .`. Tools retain the invocation working directory; package code and default templates are located relative to module URLs.
 
 `features/home` initializes `$HOME/.harness` (or `HARNESS_HOME`), seeds only missing packaged defaults, rejects linked/foreign-owned state, and applies Unix 0700 to directories and files as explicitly requested. Startup reports a newly created root. Environment variables override the global `.env`; npm start may additionally preload a checkout `.env`. Credentials and policy files now resolve through the same home helper. Windows ACL enforcement remains a platform limitation.
 

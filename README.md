@@ -1,6 +1,8 @@
-# Local agent harness
+# agent-lolo
 
 A simple TypeScript agent loop running directly on Node.js 26, using the Anthropic SDK against Ollama's local Anthropic-compatible endpoint.
+
+Repository: [lolo8304/agent-lolo](https://github.com/lolo8304/agent-lolo). The package and CLI command are both named `agent-lolo`.
 
 Thanks to **Tejas Kumar** for the content and know-how shared in [How to Build a Coding Agent Harness From an Empty Loop](https://tej.as/blog/how-to-build-a-coding-agent-harness). His article inspired this project's agent loop, tools, guard rails, context management, and phases.
 
@@ -33,7 +35,7 @@ With Node.js 26 or newer, run the standard npm installation from this checkout:
 npm install
 npm run install:global
 cd /path/to/your/repository
-lolo-agent-harness
+agent-lolo
 ```
 
 No sudo is needed with a user-managed Node installation. Keep this checkout available: npm's local global installation links to it. Run the installation again after moving the checkout.
@@ -45,7 +47,7 @@ Edit `$HOME/.harness/.env` for global defaults. An existing project `.harness/.e
 ## Command-line overrides
 
 ```sh
-lolo-agent-harness --model qwen3.5:9b --guard-rails strict
+agent-lolo --model qwen3.5:9b --guard-rails strict
 npm run start -- --model qwen3.5:9b --guard-rails simple --streaming -vv
 ```
 
@@ -77,10 +79,10 @@ Project guidance cannot grant permissions or bypass guard rails. Protected symli
 Every interactive run allocates a UUID in memory. Only after the first Q&A completes successfully does it save the session in `$HOME/.harness/sessions/<uuid>/context.json`. The file contains the full conversation, tool calls/results, originating directory, model name, timestamps and an optional short title. Exiting, pausing or interrupting before a completed first answer leaves no saved session. New session IDs are not announced at startup. After the first successful Q&A, a local, sanitized excerpt of the first question becomes the permanent title (up to 64 graphemes); it requires no extra model call. After the first completed Q&A, checkpoints are saved around model/tool rounds and when later turns finish or pause. Session data is plaintext and can contain sensitive tool output; it receives the same private permissions and protected-read checks as other sensitive state. Phase workers keep their fresh histories; the lead session retains their returned notes.
 
 ```sh
-lolo-agent-harness --help
-lolo-agent-harness --list
-lolo-agent-harness --clean
-lolo-agent-harness -s <uuid>
+agent-lolo --help
+agent-lolo --list
+agent-lolo --clean
+agent-lolo -s <uuid>
 ```
 
 Help, session listing and cleanup work without Ollama. `--clean` deletes saved sessions only after typing `DELETE` at an interactive confirmation, even with guard rails off; it preserves configuration and tokens. Session rows use the local activity date: `16.04.2027 - Short title (uuid) model folder`. Legacy sessions without a title show `Untitled session`. Resuming loads the complete saved conversation while using the current `MODEL` and working directory. The CLI warns when the originating directory differs. Approval grants do not survive a process restart. Interrupted calls without saved results are marked as having an unknown outcome; they are never automatically replayed. Inspect their effects before retrying. Use one process per session; simultaneous editing of the same session is unsupported.
@@ -97,7 +99,7 @@ At the idle prompt, **Option+M** or **Ctrl+M** opens the same boxed picker for l
 
 Choosing a model is an **explicit persistent action**, unlike the temporary `--model` flag. It changes the current agent and phase workers while preserving conversation history, updates the current session's model, and atomically saves only `MODEL` in `$HOME/.harness/.env` for future starts. Other global settings and project `.env` files are preserved. Existing environment/project `MODEL` overrides still take precedence on future starts. Selecting a model before the first Q&A updates the global default but does not create an empty session. Draft input is restored after choosing or cancelling.
 
-Streaming is disabled by default. Start with `lolo-agent-harness --streaming` or `npm run start -- --streaming` to enable it. In that mode, a TTY-only `thinking.` / `thinking..` / `thinking...` indicator rotates until the first streamed text, thinking or tool-input token. It clears on completion, failure and retries; redirected output stays free of animation. Responses are still assembled completely before rendering Markdown or executing tools.
+Streaming is disabled by default. Start with `agent-lolo --streaming` or `npm run start -- --streaming` to enable it. In that mode, a TTY-only `thinking.` / `thinking..` / `thinking...` indicator rotates until the first streamed text, thinking or tool-input token. It clears on completion, failure and retries; redirected output stays free of animation. Responses are still assembled completely before rendering Markdown or executing tools.
 
 `npm run test:integration` runs offline CLI tests against a deterministic loopback model fixture: off/simple/strict warnings, protected direct/symlink reads, mandatory delete confirmation, ANSI filtering, global startup, UUID persistence/resume, and keyboard session switching. Fixtures exercise the SDK and readline CLI with terminal-like child streams; they require no cloud account or real credentials.
 

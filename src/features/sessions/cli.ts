@@ -2,7 +2,7 @@ import { modelNameSchema } from '../ollama/index.ts';
 import { parseArgs } from 'node:util';
 import { z } from 'zod';
 
-export const HELP = `Usage: lolo-agent-harness [--help] [--list] [--clean] [-s <uuid>] [--streaming] [-v|-vv] [--model <name>] [--guard-rails <mode>]
+export const HELP = `Usage: agent-lolo [--help] [--list] [--clean] [-s <uuid>] [--streaming] [-v|-vv] [--model <name>] [--guard-rails <mode>]
 
   --help, -h       Show this help without connecting to Ollama
   --list          List saved sessions without connecting to Ollama

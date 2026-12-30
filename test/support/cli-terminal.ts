@@ -7,4 +7,4 @@ Object.defineProperty(process.stdin, 'isTTY', { value: true });
 Object.defineProperty(process.stdout, 'isTTY', { value: true });
 Object.defineProperty(process.stdout, 'columns', { value: 120 });
 process.stdin.setRawMode = () => process.stdin;
-await import(new URL('../../bin/lolo-agent-harness.js', import.meta.url).href);
+await import(new URL('../../bin/agent-lolo.js', import.meta.url).href);

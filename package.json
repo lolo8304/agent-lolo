@@ -1,5 +1,9 @@
 {
-  "name": "lolo-agent-harness",
+  "name": "agent-lolo",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/lolo8304/agent-lolo.git"
+  },
   "version": "1.0.0",
   "private": true,
   "type": "module",
@@ -32,7 +36,7 @@
     "typescript": "^7.1.2"
   },
   "bin": {
-    "lolo-agent-harness": "bin/lolo-agent-harness.js"
+    "agent-lolo": "bin/agent-lolo.js"
   },
   "files": [
     "bin/",

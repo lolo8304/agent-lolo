@@ -1,5 +1,7 @@
 # Skills and harness extension guide
 
+These workflows apply to [agent-lolo](https://github.com/lolo8304/agent-lolo), whose npm package and global CLI command are named `agent-lolo`. Run `npm run install:global` from the checkout to install the command.
+
 This file documents engineering workflows and product capabilities. It does not automatically load or execute skill files or grant tools additional permissions. Contributor instructions live in [AGENTS.md](AGENTS.md); implementation architecture lives in [agent.md](agent.md).
 
 ## Development skills
