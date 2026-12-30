@@ -43,6 +43,7 @@
     "src/",
     "defaults/",
     "README.md",
+    "readme-detailed.md",
     "AGENTS.md",
     "agent.md",
     "skills.md",
