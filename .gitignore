@@ -6,3 +6,4 @@ node_modules/
 !.harness/allow-simple-tools.txt
 
 .harness/tokens/
+/.update.message.md
