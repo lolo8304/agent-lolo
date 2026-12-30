@@ -1,4 +1,4 @@
-import { promptKeyboard } from '../terminal-input/index.ts';
+import { promptKeyboard, inputAction } from '../terminal-input/index.ts';
 import stringWidth from 'string-width';
 import { formatSession } from './presentation.ts';
 import ansiEscapes from 'ansi-escapes';
@@ -49,8 +49,8 @@ export function pickerFrame(sessions: readonly Metadata[], selected: number, col
   return ansiEscapes.eraseScreen + lines.map((line, index) => ansiEscapes.cursorTo(x, y + index) + line).join('');
 }
 
-export async function pickSession(sessions: readonly Metadata[], input: ReadStream, output: WriteStream): Promise<string | undefined> {
-  if (!input.isTTY || !output.isTTY) return undefined;
+export async function pickSession(sessions: readonly Metadata[], input: ReadStream, output: WriteStream, options: { signal?: AbortSignal; onInterrupt?: () => void } = {}): Promise<string | undefined> {
+  if (!input.isTTY || !output.isTTY || options.signal?.aborted) return undefined;
   const listeners = input.rawListeners('keypress');
   for (const listener of listeners) input.removeListener('keypress', listener as (...args: unknown[]) => void);
   const wasRaw = input.isRaw;
@@ -64,17 +64,20 @@ export async function pickSession(sessions: readonly Metadata[], input: ReadStre
         input.removeListener('keypress', keypress);
         input.removeListener('end', cancel);
         output.removeListener('resize', draw);
+        options.signal?.removeEventListener('abort', cancel);
         resolve(id);
       };
       const cancel = () => finish();
       const keypress = (_text: string, key: Key) => {
-        if (key?.name === 'escape' || (key?.ctrl && key.name === 'c')) finish();
+        if ((key?.ctrl && key.name === 'c') || inputAction(key?.sequence ?? _text) === 'interrupt') { options.onInterrupt?.(); finish(); }
+        else if (key?.name === 'escape') finish();
         else if (key?.name === 'return') finish(sessions[selected]?.id);
         else if (key?.name === 'up' || key?.name === 'down') {
           selected = Math.max(0, Math.min(sessions.length - 1, selected + (key.name === 'up' ? -1 : 1)));
           draw();
         }
       };
+      options.signal?.addEventListener('abort', cancel, { once: true });
       input.on('keypress', keypress);
       input.once('end', cancel);
       output.on('resize', draw);
@@ -88,16 +91,16 @@ export async function pickSession(sessions: readonly Metadata[], input: ReadStre
 }
 
 /** Prompt-only bindings never intercept tool approvals or an executing turn. */
-export async function sessionPrompt(terminal: Interface, input: ReadStream, choose: () => Promise<string | undefined>): Promise<{ line?: string; session?: string; exit?: boolean }> {
+export async function sessionPrompt(terminal: Interface, input: ReadStream, choose: () => Promise<string | undefined>, signal?: AbortSignal): Promise<{ line?: string; session?: string; exit?: boolean; interrupted?: boolean }> {
   if (!input.isTTY) return { line: await terminal.question('\nyou> ') };
   const lines: string[] = [];
   while (true) {
     const controller = new AbortController();
-    let action: 'picker' | 'newline' | 'exit' | undefined;
+    let action: 'picker' | 'newline' | 'exit' | 'interrupt' | undefined;
     let pending = '';
-    const cleanup = promptKeyboard(input, (_data, keyAction) => {
-      if (keyAction === 'exit') {
-        action = 'exit';
+    const cleanup = await promptKeyboard(input, (_data, keyAction) => {
+      if (keyAction === 'exit' || keyAction === 'interrupt') {
+        action = keyAction;
         controller.abort();
         return true;
       }
@@ -115,14 +118,14 @@ export async function sessionPrompt(terminal: Interface, input: ReadStream, choo
       return false;
     });
     try {
-      const line = await terminal.question(lines.length ? '' : '\nyou> ', { signal: controller.signal });
+      const line = await terminal.question(lines.length ? '' : '\nyou> ', { signal: signal ? AbortSignal.any([controller.signal, signal]) : controller.signal });
       return { line: [...lines, line].join('\n') };
     } catch (error) {
       if (!controller.signal.aborted) throw error;
     } finally {
-      cleanup();
+      await cleanup();
     }
-    if (action === 'exit') return { exit: true };
+    if (action === 'exit' || action === 'interrupt') return { exit: true, interrupted: action === 'interrupt' };
     const previousPrompt = terminal.getPrompt();
     terminal.setPrompt('');
     terminal.write(null, { ctrl: true, name: 'u' });

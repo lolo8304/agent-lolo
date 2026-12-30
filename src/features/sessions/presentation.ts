@@ -38,3 +38,13 @@ export function formatSession(session: { id: string; title?: string; updatedAt: 
 export function hasQuestion(messages: readonly Anthropic.MessageParam[]): boolean {
   return messages.some(message => message.role === 'user' && Boolean(plain(textContent(message.content))));
 }
+
+export function hasCompletedExchange(messages: readonly Anthropic.MessageParam[]): boolean {
+  let question = false;
+  for (const message of messages) {
+    if (message.role === 'user' && plain(textContent(message.content))) question = true;
+    if (question && message.role === 'assistant' && plain(textContent(message.content))
+      && !(Array.isArray(message.content) && message.content.some(block => block.type === 'tool_use'))) return true;
+  }
+  return false;
+}

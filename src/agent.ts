@@ -1,3 +1,4 @@
+import { withCancellation } from './features/cancellation/index.ts';
 import Anthropic from '@anthropic-ai/sdk';
 import { verifyOllama } from './features/ollama/index.ts';
 import { createGuardRailsFeature, parseGuardRailsMode } from './features/guard-rails/index.ts';
@@ -12,6 +13,8 @@ import { tools as defaultTools, type AgentTool } from './tools.ts';
 
 export interface AgentOptions {
   model?: string;
+  signal?: AbortSignal;
+  streaming?: boolean;
   initialMessages?: readonly Anthropic.MessageParam[];
   onHistoryChange?: (messages: readonly Anthropic.MessageParam[]) => Promise<void>;
   system?: string;
@@ -37,9 +40,11 @@ export interface AgentOptions {
 export class Agent {
   readonly model: string;
   private readonly harness: AgentHarness;
+  private readonly signal?: AbortSignal;
 
   constructor(options: AgentOptions = {}) {
-    this.model = options.model ?? process.env.MODEL ?? 'qwen3.5:4b';
+    this.signal = options.signal;
+    this.model = options.model ?? process.env.MODEL ?? 'qwen3.5:9b';
     const createMessage = options.createMessage ?? (() => {
       const baseURL = options.baseURL ?? process.env.OLLAMA_BASE_URL ?? 'http://localhost:11434';
       const client = new Anthropic({
@@ -50,9 +55,11 @@ export class Agent {
       });
       let ready: Promise<void> | undefined;
       return async (request: Parameters<CreateMessage>[0], onFirstToken?: () => void) => {
+        options.signal?.throwIfAborted();
         try { await (ready ??= verifyOllama(baseURL, this.model)); }
         catch (error) { ready = undefined; throw error; }
-        const stream = client.messages.stream(request);
+        if (!options.streaming) return client.messages.create(request, { signal: options.signal });
+        const stream = client.messages.stream(request, { signal: options.signal });
         stream.once('text', () => onFirstToken?.());
         stream.once('thinking', () => onFirstToken?.());
         stream.once('inputJson', () => onFirstToken?.());
@@ -106,6 +113,7 @@ export class Agent {
       initialMessages: options.initialMessages,
       onHistoryChange: options.onHistoryChange,
       model: this.model,
+      signal: options.signal,
       validateXML: options.validateXML ?? parseValidateXML(process.env.VALIDATE_XML),
       system: phasesEnabled ? `${system}\n${LEAD}` : system,
       tools: phaseTool ? [...tools, phaseTool] : tools,
@@ -124,6 +132,6 @@ export class Agent {
 
   /** Run a complete model/tool cycle, retaining history for subsequent turns. */
   runAgent(prompt: string, sharedBudget?: TaskBudget): Promise<Anthropic.Message> {
-    return this.harness.run(prompt, sharedBudget);
+    return withCancellation(this.signal, () => this.harness.run(prompt, sharedBudget));
   }
 }

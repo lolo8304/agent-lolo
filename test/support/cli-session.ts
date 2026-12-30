@@ -67,11 +67,18 @@ export class CLISession {
     });
   }
 
-  async waitForExit(): Promise<number | null> { return this.closed; }
+  signal(signal: NodeJS.Signals) { this.child.kill(signal); }
+
+  async waitForExit(timeoutMs = 10000): Promise<number | null> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([this.closed, new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error(`CLI did not exit promptly: ${JSON.stringify({ stdout: this.stdout.slice(-1600), stderr: this.stderr.slice(-1600) })}`)), timeoutMs); })]);
+    } finally { clearTimeout(timer); }
+  }
 
   async exit(): Promise<number | null> {
     this.send('/exit');
-    return this.closed;
+    return this.waitForExit();
   }
 
   async dispose(): Promise<void> {

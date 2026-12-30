@@ -4,7 +4,7 @@
 
 The application runs TypeScript directly on Node.js 26 using native type stripping. TypeScript syntax must remain compatible with `erasableSyntaxOnly`; `tsc --noEmit` checks types without a build step. The project uses ES modules.
 
-`src/index.ts` is the terminal entry point. It creates a promise-based readline interface and an `Agent` from `src/agent.ts`, which configures the Anthropic SDK for Ollama's local Anthropic-compatible endpoint. `MODEL` reads `process.env.MODEL` and defaults to `qwen3.5:4b`. `OLLAMA_BASE_URL` defaults to `http://localhost:11434`. Ollama owns loading model weights from its model directory. The SDK uses a placeholder key, a two-minute request timeout, and no SDK-level automatic retries; the harness has narrowly scoped recovery for malformed tool output.
+`src/index.ts` is the terminal entry point. It creates a promise-based readline interface and an `Agent` from `src/agent.ts`, which configures the Anthropic SDK for Ollama's local Anthropic-compatible endpoint. `MODEL` reads `process.env.MODEL` and defaults to `qwen3.5:9b`. `OLLAMA_BASE_URL` defaults to `http://localhost:11434`. Ollama owns loading model weights from its model directory. The SDK uses a placeholder key, a two-minute request timeout, and no SDK-level automatic retries; the harness has narrowly scoped recovery for malformed tool output.
 
 ## Components
 
@@ -227,7 +227,7 @@ CLI parsing supports --help/-h, --list, --session/-s. Help does not initialize s
 
 ### Session presentation, deferred persistence and prompt input
 
-New UUIDs remain in memory until a nonblank user question reaches a checkpoint; idle exits create no session directory. Session.completeTurn is called only after the lead completes successfully. It assigns a stable, sanitized first-question excerpt as the title, without a model call; tool/pause checkpoints do not assign a title. The optional title field keeps old snapshots readable. Empty legacy histories are hidden from lists. Presentation formats local activity dates as DD.MM.YYYY, then title, UUID, model and cwd. Picker cells preserve Unicode graphemes and use string-width for terminal alignment.
+New UUIDs and first-turn checkpoints remain in memory until a first Q&A completes successfully. Aborted, failed or paused first exchanges create no session directory; new UUIDs are not announced. Session.completeTurn is called only after the lead completes successfully. It assigns a stable, sanitized first-question excerpt as the title, without a model call; tool/pause checkpoints do not assign a title. The optional title field keeps old snapshots readable. Empty legacy histories are hidden from lists. Presentation formats local activity dates as DD.MM.YYYY, then title, UUID, model and cwd. Picker cells preserve Unicode graphemes and use string-width for terminal alignment.
 
 --clean requests a fresh explicit DELETE confirmation even in off mode and removes only UUID entries under the sessions directory. It runs without a model connection and preserves tokens and configuration. Automated tests never clean real home state.
 
@@ -235,6 +235,14 @@ At the idle prompt, the terminal-input adapter uses @earendil-works/pi-tui to ne
 
 ### Model lifecycle and thinking indicator
 
-CreateMessage accepts an optional first-token callback. The default local Anthropic transport uses messages.stream(), observes the first text/thinking/inputJson delta, and returns finalMessage() so history and tool execution still use complete blocks. The harness fires onModelStart, onModelFirstToken (once) and onModelEnd (finally) for each budgeted request, including context calls and retries. features/thinking is a TTY-only timer with fixed text, ansi-escapes cursor controls, and per-phase forked state. It clears on the first token or failure/end and never animates non-TTY output.
+CreateMessage accepts an optional first-token callback. The local Anthropic transport defaults to messages.create(). With --streaming (AgentOptions.streaming), it uses messages.stream(), observes the first text/thinking/inputJson delta, and returns finalMessage() so history and tool execution still use complete blocks. The harness fires onModelStart, onModelFirstToken (once) and onModelEnd (finally) for each budgeted request, including context calls and retries. features/thinking is a TTY-only timer with fixed text, ansi-escapes cursor controls, and per-phase forked state. It clears on the first token or failure/end and never animates non-TTY output.
 
 Ctrl+D is an explicit prompt action for legacy, Kitty and modifyOtherKeys packets. It aborts the pending question, returns an exit result after keyboard cleanup, and leaves the CLI through its normal finally block. It never submits pending single-line or multiline text; existing saved history remains intact.
+
+### Cancellation, flags and configuration precedence
+
+Ctrl+C and forwarded Super+C are explicit interrupt packets rather than recoverable prompt failures. The CLI shares an AbortController with prompt questions, SDK transport, phase agents and tool execution. SIGINT/SIGTERM follow the same shutdown path, without error logging/re-prompting; stdin is closed after interrupt cleanup so a stale pipe cannot keep the process alive. Keyboard teardown drains late replies before restoring modes. Ctrl+C exits 130; SIGTERM exits 143. Saved histories after the first completed Q&A are retained, but unfinished first exchanges remain memory-only.
+
+features/cancellation carries the signal through asynchronous execution into shared subprocess and bash helpers. Abort kills the directly spawned child; runTools checks cancellation before authorization completion and execution, and blocks remaining calls with error results. Cancellation cannot undo completed side effects or guarantee termination of unrelated/detached descendants.
+
+features/home/config loads an existing project .harness/.env before the user-home .env; pre-existing process variables win. The selected HARNESS_HOME is pinned before loading config. Startup shows paths, never values. CLI -v/-vv overrides the display verbosity for one invocation; --streaming enables streaming for one invocation. Neither flags nor loaded values are written back into .env or saved as verbosity/streaming session settings. New default config files are copied from defaults/config.env, synchronized with .env.example; existing files are preserved.

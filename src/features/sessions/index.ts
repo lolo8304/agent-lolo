@@ -1,4 +1,4 @@
-import { sessionTitle, hasQuestion } from './presentation.ts';
+import { sessionTitle, hasQuestion, hasCompletedExchange } from './presentation.ts';
 import type Anthropic from '@anthropic-ai/sdk';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readdir, lstat, rm } from 'node:fs/promises';
@@ -22,6 +22,7 @@ async function sessionRoot(home: string): Promise<string> {
 export class Session {
   readonly data: SessionRecord;
   private readonly path: string;
+  private persisted = false;
   private constructor(data: SessionRecord, path: string) { this.data = data; this.path = path; }
 
   static async open(options: { id?: string; model: string; cwd?: string; home?: string }): Promise<Session> {
@@ -31,7 +32,9 @@ export class Session {
     if (options.id !== undefined) {
       const data = record.parse(JSON.parse(await readCredential(path, 64 * 1024 * 1024))) as SessionRecord;
       if (data.id !== id) throw new Error('Session ID does not match its directory');
-      return new Session(data, path);
+      const session = new Session(data, path);
+      session.persisted = hasCompletedExchange(data.messages);
+      return session;
     }
     const now = new Date().toISOString();
     const session = new Session({ version: 1, id, createdAt: now, updatedAt: now, cwd: options.cwd ?? process.cwd(), model: options.model, messages: [] }, path);
@@ -40,13 +43,14 @@ export class Session {
 
   /** Call only after the lead completes a turn, never on tool or pause checkpoints. */
   async completeTurn(messages: readonly Anthropic.MessageParam[]): Promise<void> {
-    this.data.title ??= sessionTitle(messages);
+    const title = sessionTitle(messages);
+    if (title) { this.data.title ??= title; this.persisted = true; }
     await this.save(messages);
   }
 
   async save(messages: readonly Anthropic.MessageParam[]): Promise<void> {
     this.data.messages = structuredClone([...messages]);
-    if (!hasQuestion(messages)) return;
+    if (!this.persisted || !hasQuestion(messages)) return;
     this.data.updatedAt = new Date().toISOString();
     await mkdir(dirname(this.path), { recursive: true, mode: PRIVATE_MODE });
     await restrictPermissions(dirname(this.path));
@@ -75,7 +79,7 @@ export async function listSessions(home = harnessDirectory()): Promise<Omit<Sess
   for (const id of await readdir(directory)) {
     if (!uuid.safeParse(id).success || !(await lstat(join(directory, id))).isDirectory()) continue;
     const { messages, ...metadata } = (await Session.open({ id, home, model: '' })).data;
-    if (hasQuestion(messages)) sessions.push(metadata);
+    if (hasCompletedExchange(messages)) sessions.push(metadata);
   }
   return sessions.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }

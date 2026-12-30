@@ -8,6 +8,12 @@ import { join } from 'node:path';
 import { CLISession } from './support/cli-session.ts';
 import { MODEL, modelServer } from './support/model-server.ts';
 
+async function savedSessionId(home: string): Promise<string> {
+  const ids = await readdir(join(home, 'sessions'));
+  assert.equal(ids.length, 1);
+  return ids[0];
+}
+
 for (const mode of ['off', 'simple', 'strict'] as const) {
   test(`CLI integration: ${mode} warning, protected reads, one-time deletes, and ANSI filtering`, { timeout: 30000 }, async () => {
     const cwd = await realpath(await mkdtemp(join(tmpdir(), `harness-integration-${mode}-`)));
@@ -181,10 +187,10 @@ test('CLI saves a UUID session, lists it offline, and resumes the complete histo
   let session = new CLISession(root, env);
   try {
     await session.nextPrompt(0);
-    const id = /Session: ([a-f0-9-]{36})/.exec(session.text)![1];
     let start = session.text.length;
     session.send('first');
     await session.nextPrompt(start);
+    const id = await savedSessionId(state);
     assert.equal(await session.exit(), 0);
     const saved = JSON.parse(await readFile(join(state, 'sessions', id, 'context.json'), 'utf8'));
     assert.equal(saved.messages.length, 2);
@@ -221,10 +227,10 @@ test('Option+L opens the boxed session picker and arrow/Enter resumes selected h
   let session = new CLISession(root, env);
   try {
     await session.nextPrompt(0);
-    const olderId = /Session: ([a-f0-9-]{36})/.exec(session.text)![1];
     let start = session.text.length;
     session.send('older');
     await session.nextPrompt(start);
+    const olderId = await savedSessionId(state);
     await session.exit();
     session = new CLISession(root, env);
     await session.nextPrompt(0);
@@ -263,7 +269,7 @@ test('exiting without asking a question does not save a session', { timeout: 100
   const session = new CLISession(root, { ...process.env, HARNESS_HOME: state, MODEL, OLLAMA_BASE_URL: fixture.url, GUARD_RAILS: 'simple' });
   try {
     await session.nextPrompt(0);
-    assert.match(session.text, /Session: [a-f0-9-]{36}/);
+    assert.doesNotMatch(session.text, /Session:/);
     assert.equal(await session.exit(), 0);
     assert.deepEqual(await readdir(join(state, 'sessions')), []);
     assert.deepEqual(fixture.requests, []);
@@ -307,7 +313,6 @@ test('Shift+Enter adds newlines without sending and Enter submits the complete q
   const session = new CLISession(root, { ...process.env, HARNESS_HOME: state, MODEL, OLLAMA_BASE_URL: fixture.url, GUARD_RAILS: 'simple', PHASES: '0', CONTEXT_STRATEGY: 'none' });
   try {
     await session.nextPrompt(0);
-    const id = /Session: ([a-f0-9-]{36})/.exec(session.text)![1];
     let from = session.stdout.length;
     session.sendRaw('First line\n');
     await session.continuation(from);
@@ -329,6 +334,7 @@ test('Shift+Enter adds newlines without sending and Enter submits the complete q
     const submitStart = session.text.length;
     session.send('Fifth line');
     await session.nextPrompt(submitStart);
+    const id = await savedSessionId(state);
     assert.equal(fixture.requests.length, 1);
     assert.doesNotMatch(session.text, /\.\.\.>/);
     assert.equal(fixture.requests[0].messages[0].content, 'First line\nSecond line\nThird line\nFourth line\nFifth line');
@@ -369,7 +375,7 @@ test('thinking dots rotate while waiting and stop at the first streamed token be
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   const address = server.address();
   assert.ok(address && typeof address !== 'string');
-  const session = new CLISession(root, { ...process.env, HARNESS_HOME: join(root, 'state'), MODEL, OLLAMA_BASE_URL: `http://127.0.0.1:${address.port}`, GUARD_RAILS: 'simple', PHASES: '0', CONTEXT_STRATEGY: 'none', VERBOSE: '0' });
+  const session = new CLISession(root, { ...process.env, HARNESS_HOME: join(root, 'state'), MODEL, OLLAMA_BASE_URL: `http://127.0.0.1:${address.port}`, GUARD_RAILS: 'simple', PHASES: '0', CONTEXT_STRATEGY: 'none', VERBOSE: '0' }, ['--streaming']);
   try {
     await session.nextPrompt(0);
     const start = session.text.length;
@@ -461,10 +467,10 @@ test('Ctrl+D after a completed answer preserves the saved history and title', { 
   const session = new CLISession(root, { ...process.env, HARNESS_HOME: state, MODEL, OLLAMA_BASE_URL: fixture.url, GUARD_RAILS: 'simple', PHASES: '0', CONTEXT_STRATEGY: 'none' });
   try {
     await session.nextPrompt(0);
-    const id = /Session: ([a-f0-9-]{36})/.exec(session.text)![1];
     const start = session.text.length;
     session.send('hello');
     await session.nextPrompt(start);
+    const id = await savedSessionId(state);
     const path = join(state, 'sessions', id, 'context.json');
     const saved = await readFile(path, 'utf8');
     session.sendRaw('\u0004');
@@ -472,5 +478,203 @@ test('Ctrl+D after a completed answer preserves the saved history and title', { 
     assert.equal(await readFile(path, 'utf8'), saved);
     assert.equal(JSON.parse(saved).title, 'hello');
     assert.equal(JSON.parse(saved).messages.length, 2);
+  } finally { await session.dispose(); await fixture.close(); await rm(root, { recursive: true, force: true }); }
+});
+
+test('Ctrl+C and forwarded Command+C exit once, restore keyboard state and drain late terminal replies', { timeout: 15000 }, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'harness-ctrl-c-'));
+  const fixture = await modelServer({});
+  try {
+    for (const [index, packet] of ['\u0003', '\u001b[99;5u', '\u001b[27;5;99~', '\u001b[99;9u'].entries()) {
+      const state = join(root, `state-${index}`);
+      const session = new CLISession(root, { ...process.env, HARNESS_HOME: state, MODEL, OLLAMA_BASE_URL: fixture.url, GUARD_RAILS: 'simple', PHASES: '0' });
+      try {
+        await session.nextPrompt(0);
+        const before = session.stdout.length;
+        session.sendRaw(packet);
+        await session.waitFor(() => session.stdout.slice(before).includes('\u001b[<u') ? true : undefined);
+        session.sendRaw('\u001b[?7u\u001b]7501;?\u0007\u001b[?64;1;2;4;6;17;18;21;22;52c');
+        assert.equal(await session.waitForExit(3000), 130);
+        assert.equal((session.text.match(/you> /g) ?? []).length, 1);
+        assert.doesNotMatch(session.errors, /error>|Aborted with Ctrl/);
+        assert.doesNotMatch(session.text, /7501|64;1;2|7u7501/);
+        assert.deepEqual(await readdir(join(state, 'sessions')), []);
+        assert.equal(fixture.requests.length, 0);
+      } finally { await session.dispose(); }
+    }
+  } finally { await fixture.close(); await rm(root, { recursive: true, force: true }); }
+});
+
+for (const streaming of [false, true]) {
+  test(`interrupt aborts an active ${streaming ? 'streaming' : 'regular'} request without saving an incomplete first exchange`, { timeout: 10000 }, async () => {
+    const root = await mkdtemp(join(tmpdir(), 'harness-interrupt-request-'));
+    const state = join(root, 'state');
+    const requested = Promise.withResolvers<void>();
+    const disconnected = Promise.withResolvers<void>();
+    let requests = 0;
+    const server = createServer(async (request, response) => {
+      if (request.url === '/api/tags') {
+        response.setHeader('content-type', 'application/json');
+        response.end(JSON.stringify({ models: [{ name: MODEL }] }));
+        return;
+      }
+      let body = '';
+      for await (const chunk of request) body += chunk;
+      assert.equal(Boolean(JSON.parse(body).stream), streaming);
+      requests++;
+      response.on('close', () => disconnected.resolve());
+      response.setHeader('content-type', streaming ? 'text/event-stream' : 'application/json');
+      response.write(streaming ? 'event: message_start\ndata: ' + JSON.stringify({ type: 'message_start', message: { id: 'interrupted', type: 'message', role: 'assistant', model: MODEL, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 0 } } }) + '\n\n' : ' ');
+      requested.resolve();
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    const session = new CLISession(root, { ...process.env, HARNESS_HOME: state, MODEL, OLLAMA_BASE_URL: `http://127.0.0.1:${address.port}`, GUARD_RAILS: 'simple', PHASES: '0', CONTEXT_STRATEGY: 'none' }, streaming ? ['--streaming'] : []);
+    try {
+      await session.nextPrompt(0);
+        session.send('A question awaiting an answer');
+      await requested.promise;
+      if (streaming) session.sendRaw('\u001b[99;9u');
+      else session.signal('SIGINT');
+      assert.equal(await session.waitForExit(3000), 130);
+      await disconnected.promise;
+      assert.equal(requests, 1);
+      assert.doesNotMatch(session.errors, /error>|Aborted with Ctrl/);
+      assert.equal((session.text.match(/you> /g) ?? []).length, 1);
+      assert.equal(session.text.includes('thinking'), streaming);
+      assert.deepEqual(await readdir(join(state, 'sessions')), [], 'an interrupted first answer must not create a session');
+    } finally {
+      await session.dispose();
+      server.closeAllConnections();
+      await new Promise<void>(resolve => server.close(() => resolve()));
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+}
+
+test('regular mode is the default and does not show thinking animation', { timeout: 10000 }, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'harness-regular-default-'));
+  const fixture = await modelServer({ hello: {} });
+  const session = new CLISession(root, { ...process.env, HARNESS_HOME: join(root, 'state'), MODEL, OLLAMA_BASE_URL: fixture.url, GUARD_RAILS: 'simple', PHASES: '0', CONTEXT_STRATEGY: 'none' });
+  try {
+    await session.nextPrompt(0);
+    const from = session.text.length;
+    session.send('hello');
+    await session.nextPrompt(from);
+    assert.equal(Boolean(fixture.requests[0].stream), false);
+    assert.doesNotMatch(session.text, /thinking\./);
+    assert.equal(await session.exit(), 0);
+  } finally { await session.dispose(); await fixture.close(); await rm(root, { recursive: true, force: true }); }
+});
+
+test('-v and -vv override VERBOSE while preserving yellow calls and blue results only at level 2', { timeout: 15000 }, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'harness-verbosity-'));
+  const path = join(root, 'ordinary.txt');
+  await writeFile(path, 'synthetic tool output');
+  try {
+    for (const [index, args, verbose, results] of [
+      [0, ['-v'], '2', false],
+      [1, ['-vv', '--streaming'], '0', true],
+      [2, [], '2', true],
+    ] as const) {
+      const fixture = await modelServer({ read: { tool: 'read_file', path } });
+      const env: NodeJS.ProcessEnv = { ...process.env, HARNESS_HOME: join(root, `state-${index}`), MODEL, OLLAMA_BASE_URL: fixture.url, VERBOSE: verbose, GUARD_RAILS: 'simple', PHASES: '0', CONTEXT_STRATEGY: 'none', TERM: 'xterm-256color' };
+      delete env.NO_COLOR;
+      delete env.FORCE_COLOR;
+      const session = new CLISession(root, env, [...args]);
+      try {
+        await session.nextPrompt(0);
+        const start = session.text.length;
+        session.send('read');
+        await session.nextPrompt(start);
+        assert.match(session.stdout, /\u001b\[33mtool>/);
+        assert.equal(session.stdout.includes('\u001b[34mtool>'), results);
+        assert.equal(Boolean(fixture.requests[0].stream), ([...args] as string[]).includes('--streaming'));
+        assert.equal(await session.exit(), 0);
+      } finally { await session.dispose(); await fixture.close(); }
+    }
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('startup reads project .harness/.env and identifies loaded files and project settings location', { timeout: 10000 }, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'harness-project-env-'));
+  const state = join(root, 'home-state');
+  const project = join(root, '.harness', '.env');
+  const fixture = await modelServer({});
+  await mkdir(join(root, '.harness'));
+  await writeFile(project, `MODEL=${MODEL}\nVERBOSE=0\nPHASES=0\nCONTEXT_STRATEGY=none\n`);
+  const env: NodeJS.ProcessEnv = { ...process.env, HARNESS_HOME: state, OLLAMA_BASE_URL: fixture.url, GUARD_RAILS: 'simple' };
+  delete env.MODEL;
+  const session = new CLISession(root, env);
+  try {
+    await session.nextPrompt(0);
+    const canonicalProject = await realpath(project);
+    assert.ok(session.text.includes(`Loaded configuration: ${canonicalProject}`));
+    assert.ok(session.text.includes(`Loaded configuration: ${join(state, '.env')}`));
+    assert.ok(session.text.includes(`Create or edit ${canonicalProject}`));
+    assert.ok(session.text.includes(`Local agent: ${MODEL}`));
+    assert.equal(await session.exit(), 0);
+  } finally { await session.dispose(); await fixture.close(); await rm(root, { recursive: true, force: true }); }
+});
+
+test('Ctrl+C cancels an active shell tool and does not start another model turn', { timeout: 10000 }, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'harness-interrupt-shell-'));
+  const marker = join(root, 'started');
+  const command = `${JSON.stringify(process.execPath)} -e 'require("node:fs").writeFileSync(${JSON.stringify(marker)},"ready"); setTimeout(() => process.exit(0), 10000)'`;
+  const fixture = await modelServer({ wait: { tool: 'bash', input: { command } } });
+  const session = new CLISession(root, { ...process.env, HARNESS_HOME: join(root, 'state'), MODEL, OLLAMA_BASE_URL: fixture.url, GUARD_RAILS: 'off', PHASES: '0', CONTEXT_STRATEGY: 'none', VERBOSE: '1' });
+  try {
+    await session.nextPrompt(0);
+    session.send('wait');
+    // Wait for actual child execution before interrupting, rather than only its call log.
+    const deadline = Date.now() + 3000;
+    while (true) {
+      try { await access(marker); break; }
+      catch { if (Date.now() > deadline) throw new Error('shell fixture did not start'); await new Promise(resolve => setTimeout(resolve, 10)); }
+    }
+    session.sendRaw('\u0003');
+    assert.equal(await session.waitForExit(3000), 130);
+    assert.equal(fixture.requests.length, 1);
+    assert.doesNotMatch(session.errors, /error>|Aborted with Ctrl/);
+  } finally { await session.dispose(); await fixture.close(); await rm(root, { recursive: true, force: true }); }
+});
+
+test('CLI overrides are temporary and never rewrite env files or persist verbosity/streaming settings', { timeout: 10000 }, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'harness-ephemeral-flags-'));
+  const state = join(root, 'home');
+  const project = join(root, '.harness', '.env');
+  const projectContent = `MODEL=${MODEL}\nVERBOSE=2\nPHASES=0\nCONTEXT_STRATEGY=none\n`;
+  const homeContent = 'VERBOSE=0\nGUARD_RAILS=simple\n# retain this comment exactly\n';
+  await mkdir(state);
+  await writeFile(join(state, '.env'), homeContent);
+  await mkdir(join(root, '.harness'));
+  await writeFile(project, projectContent);
+  const fixture = await modelServer({ hello: {} });
+  const env: NodeJS.ProcessEnv = { ...process.env, HARNESS_HOME: state, OLLAMA_BASE_URL: fixture.url, GUARD_RAILS: 'simple' };
+  delete env.MODEL; delete env.VERBOSE;
+  let session = new CLISession(root, env, ['-v', '--streaming']);
+  try {
+    await session.nextPrompt(0);
+    const from = session.text.length;
+    session.send('hello');
+    await session.nextPrompt(from);
+    assert.equal(Boolean(fixture.requests[0].stream), true);
+    assert.equal(await session.exit(), 0);
+    assert.equal(await readFile(project, 'utf8'), projectContent);
+    assert.equal(await readFile(join(state, '.env'), 'utf8'), homeContent);
+    const saved = JSON.parse(await readFile(join(state, 'sessions', await savedSessionId(state), 'context.json'), 'utf8'));
+    assert.equal(saved.verbose, undefined);
+    assert.equal(saved.streaming, undefined);
+    // The following invocation has no flags and uses the configured defaults again.
+    session = new CLISession(root, env);
+    await session.nextPrompt(0);
+    const next = session.text.length;
+    session.send('hello');
+    await session.nextPrompt(next);
+    assert.equal(Boolean(fixture.requests.at(-1)!.stream), false);
+    assert.equal(await session.exit(), 0);
+    assert.equal(await readFile(project, 'utf8'), projectContent);
+    assert.equal(await readFile(join(state, '.env'), 'utf8'), homeContent);
   } finally { await session.dispose(); await fixture.close(); await rm(root, { recursive: true, force: true }); }
 });

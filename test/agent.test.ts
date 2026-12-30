@@ -58,7 +58,7 @@ test('agent accepts empty tools and defaults configuration without connecting', 
   try {
     delete process.env.MODEL;
     const agent = new Agent();
-    assert.equal(agent.model, 'qwen3.5:4b');
+    assert.equal(agent.model, 'qwen3.5:9b');
     process.env.MODEL = 'environment-model';
     assert.equal(new Agent({ tools: [], baseURL: 'http://127.0.0.1:11434' }).model, 'environment-model');
   } finally {

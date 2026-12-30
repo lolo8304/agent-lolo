@@ -4,8 +4,9 @@ import { emitKeypressEvents, type Key } from 'node:readline';
 import type { ReadStream } from 'node:tty';
 
 /** Parse complete packets before Node's legacy decoder can split extended key codes. */
-export function inputAction(data: string): 'ignore' | 'newline' | 'picker' | 'submit' | 'exit' | 'edit' {
+export function inputAction(data: string): 'ignore' | 'newline' | 'picker' | 'submit' | 'exit' | 'interrupt' | 'edit' {
   if (isKeyRelease(data)) return 'ignore';
+  if (matchesKey(data, 'ctrl+c') || matchesKey(data, 'super+c') || parseKey(data) === 'ctrl+c' || parseKey(data) === 'super+c') return 'interrupt';
   if (matchesKey(data, 'ctrl+d') || parseKey(data) === 'ctrl+d') return 'exit';
   if (data === '\n' || data === '\u001b\r' || matchesKey(data, 'shift+enter') || matchesKey(data, 'alt+enter') || data === '\u001b[13;2~') return 'newline';
   if (data === '¬' || matchesKey(data, 'alt+l')) return 'picker';
@@ -14,7 +15,7 @@ export function inputAction(data: string): 'ignore' | 'newline' | 'picker' | 'su
 }
 
 /** Negotiate Kitty/modifyOtherKeys while idle, then restore terminal modes on every exit. */
-export function promptKeyboard(input: ReadStream, intercept: (data: string, action: ReturnType<typeof inputAction>) => boolean): () => void {
+export async function promptKeyboard(input: ReadStream, intercept: (data: string, action: ReturnType<typeof inputAction>) => boolean): Promise<() => Promise<void>> {
   const listeners = input.rawListeners('keypress');
   for (const listener of listeners) input.removeListener('keypress', listener as (...args: unknown[]) => void);
   const decoder = new PassThrough();
@@ -26,9 +27,10 @@ export function promptKeyboard(input: ReadStream, intercept: (data: string, acti
   const device = new ProcessTerminal();
   const restore = () => device.restoreOnExit('', '');
   process.once('exit', restore);
-  const cleanup = () => {
+  const cleanup = async () => {
     process.removeListener('exit', restore);
-    device.stop();
+    try { await device.drainInput(500, 75); }
+    finally { device.stop(); }
     decoder.destroy();
     for (const listener of listeners) input.on('keypress', listener as (...args: unknown[]) => void);
     input.resume();
@@ -47,6 +49,6 @@ export function promptKeyboard(input: ReadStream, intercept: (data: string, acti
         delegate('', { sequence: data, name: name === 'enter' ? 'return' : name, ctrl: parts.includes('ctrl'), meta: parts.includes('alt'), shift: parts.includes('shift') });
       } else decoder.write(data);
     }, () => {});
-  } catch (error) { cleanup(); throw error; }
+  } catch (error) { await cleanup(); throw error; }
   return cleanup;
 }

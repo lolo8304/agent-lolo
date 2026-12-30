@@ -1,7 +1,9 @@
+import { cancellationSignal } from '../../features/cancellation/index.ts';
 import { spawn } from 'node:child_process';
 import { TerminalTextFilter } from '../../features/console/sanitize.ts';
 
 export interface ProcessOptions {
+  signal?: AbortSignal;
   cwd?: string;
   env?: NodeJS.ProcessEnv;
   input?: string;
@@ -21,6 +23,8 @@ export const runProcess: ProcessRunner = (binary, args, options = {}) => new Pro
     shell: false,
     stdio: [options.interactive || options.inheritInput ? 'inherit' : 'pipe', 'pipe', 'pipe'],
     windowsHide: true,
+    signal: options.signal ?? cancellationSignal(),
+    killSignal: 'SIGKILL',
   });
   const displayOut = new TerminalTextFilter();
   const displayError = new TerminalTextFilter();

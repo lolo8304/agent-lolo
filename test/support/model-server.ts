@@ -1,4 +1,4 @@
-import { streamResponse } from './stream-response.ts';
+import { modelResponse } from './stream-response.ts';
 import { createServer } from 'node:http';
 import type Anthropic from '@anthropic-ai/sdk';
 
@@ -13,7 +13,8 @@ export const ANSI_ATTACK = [
 ].join('');
 
 export interface Scenario {
-  tool?: 'read_file' | 'delete_file';
+  tool?: 'read_file' | 'delete_file' | 'bash';
+  input?: Record<string, unknown>;
   path?: string;
   maliciousId?: boolean;
   maliciousText?: boolean;
@@ -50,7 +51,7 @@ export async function modelServer(scenarios: Record<string, Scenario>) {
         if (scenario.tool) {
           const toolId = `toolu_${++id}${scenario.maliciousId ? ANSI_ATTACK : ''}`;
           issued.set(toolId, key);
-          content = [{ type: 'tool_use', id: toolId, name: scenario.tool, input: { path: scenario.path } }];
+          content = [{ type: 'tool_use', id: toolId, name: scenario.tool, input: scenario.input ?? { path: scenario.path } }];
           stop_reason = 'tool_use';
         } else {
           content = [{ type: 'text', text: `MODEL_ACK:${key}${scenario.maliciousText ? ` ANSI_BEGIN${ANSI_ATTACK}ANSI_END` : ''}` }];
@@ -66,7 +67,7 @@ export async function modelServer(scenarios: Record<string, Scenario>) {
         content = [{ type: 'text', text: `MODEL_ACK:${key}` }];
         stop_reason = 'end_turn';
       }
-      streamResponse(response, { id: `msg_${++id}`, model: MODEL, content, stop_reason, usage: { input_tokens: 10, output_tokens: 5 } });
+      modelResponse(response, { id: `msg_${++id}`, model: MODEL, content, stop_reason, usage: { input_tokens: 10, output_tokens: 5 } }, JSON.parse(body).stream === true);
     } catch (error) {
       errors.push(error instanceof Error ? error.message : String(error));
       response.statusCode = 500;

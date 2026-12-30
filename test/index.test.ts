@@ -1,4 +1,4 @@
-import { streamResponse } from './support/stream-response.ts';
+import { modelResponse } from './support/stream-response.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -9,15 +9,16 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 test('CLI sends a prompt to the configured endpoint and exits', { timeout: 10000 }, async () => {
-  const server = createServer((request, response) => {
+  const server = createServer(async (request, response) => {
     if (request.url === '/api/tags') {
       response.setHeader('content-type', 'application/json');
       response.end(JSON.stringify({ models: [{ name: 'cli-test' }] }));
       return;
     }
-    request.resume();
+    let body = '';
+    for await (const chunk of request) body += chunk;
     response.setHeader('content-type', 'application/json');
-    streamResponse(response, { id: 'msg_test', model: 'test', content: [{ type: 'text', text: 'CLI works' }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } });
+    modelResponse(response, { id: 'msg_test', model: 'test', content: [{ type: 'text', text: 'CLI works' }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } }, JSON.parse(body).stream === true);
   });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   const address = server.address();

@@ -13,7 +13,7 @@ npm install
 npm start
 ```
 
-The `MODEL` variable in `src/index.ts` defaults to the locally installed `qwen3.5:4b`. Ollama loads model weights from its own model directory (`~/.ollama/models` by default); no cloud API key is needed.
+The `MODEL` variable in `src/index.ts` defaults to `qwen3.5:9b`, which must already be installed locally. Ollama loads model weights from its own model directory (`~/.ollama/models` by default); no cloud API key is needed.
 
 Override the model with an installed tool-capable model:
 
@@ -40,11 +40,11 @@ No sudo is needed with a user-managed Node installation. Keep this checkout avai
 
 The CLI creates `$HOME/.harness` on first startup and prints `Created harness directory: ...`. It copies packaged defaults to `.env` and `allow-simple-tools.txt` only when missing, preserving your edits. All later approvals, credentials and sessions live there. It never copies repository secrets. Unix state directories **and files** use owner-only `0700` (rwx), including the file execute bit explicitly requested for this project. Windows permissions depend on the account's filesystem ACLs; POSIX modes do not enforce Windows ACLs. Symlinks, hard-linked state files and foreign-owned state are rejected.
 
-Edit `$HOME/.harness/.env` for global defaults. Explicit environment variables take precedence. `npm start` additionally loads the checkout's `.env`; the installed CLI does not load a repository's `.env` automatically. Set `HARNESS_HOME` to override the state directory, particularly in tests.
+Edit `$HOME/.harness/.env` for global defaults. An existing project `.harness/.env` overrides home defaults; explicit environment variables take precedence over both. Startup identifies loaded files and suggests where to create project settings. `npm start` additionally preloads the checkout's root `.env` into the environment. The installed CLI does not load a repository root `.env` automatically. Set `HARNESS_HOME` in the process environment to override the state directory. New `.env` files use the exact values in `.env.example` (including `MODEL=qwen3.5:9b` and `VERBOSE=0`); existing configuration files are never replaced.
 
 ## Sessions and keyboard picker
 
-Every interactive run allocates a UUID in memory. Once the first nonblank question is submitted, it saves the session in `$HOME/.harness/sessions/<uuid>/context.json`. The file contains the full conversation, tool calls/results, originating directory, model name, timestamps and an optional short title. Exiting without submitting a question leaves no saved session. After the first successful Q&A, a local, sanitized excerpt of the first question becomes the permanent title (up to 64 graphemes); it requires no extra model call. Checkpoints are saved around model/tool rounds and when a turn finishes or pauses. Session data is plaintext and can contain sensitive tool output; it receives the same private permissions and protected-read checks as other sensitive state. Phase workers keep their fresh histories; the lead session retains their returned notes.
+Every interactive run allocates a UUID in memory. Only after the first Q&A completes successfully does it save the session in `$HOME/.harness/sessions/<uuid>/context.json`. The file contains the full conversation, tool calls/results, originating directory, model name, timestamps and an optional short title. Exiting, pausing or interrupting before a completed first answer leaves no saved session. New session IDs are not announced at startup. After the first successful Q&A, a local, sanitized excerpt of the first question becomes the permanent title (up to 64 graphemes); it requires no extra model call. After the first completed Q&A, checkpoints are saved around model/tool rounds and when later turns finish or pause. Session data is plaintext and can contain sensitive tool output; it receives the same private permissions and protected-read checks as other sensitive state. Phase workers keep their fresh histories; the lead session retains their returned notes.
 
 ```sh
 lolo-agent-harness --help
@@ -55,13 +55,15 @@ lolo-agent-harness -s <uuid>
 
 Help, session listing and cleanup work without Ollama. `--clean` deletes saved sessions only after typing `DELETE` at an interactive confirmation, even with guard rails off; it preserves configuration and tokens. Session rows use the local activity date: `16.04.2027 - Short title (uuid) model folder`. Legacy sessions without a title show `Untitled session`. Resuming loads the complete saved conversation while using the current `MODEL` and working directory. The CLI warns when the originating directory differs. Approval grants do not survive a process restart. Interrupted calls without saved results are marked as having an unknown outcome; they are never automatically replayed. Inspect their effects before retrying. Use one process per session; simultaneous editing of the same session is unsupported.
 
-At the idle prompt, **Ctrl+D** exits cleanly, discarding unsent input (including unfinished multiline input). Saved conversation history remains available.
+At the idle prompt, **Ctrl+D** exits cleanly, discarding unsent input (including unfinished multiline input). Saved conversation history remains available. **Ctrl+C** exits with status 130, cancels active model requests and spawned commands, and does not reopen the prompt. Keyboard reporting is restored and late terminal replies are drained before exit. SIGTERM follows the same cleanup path with status 143.
+
+Forwarded **Command+C** is also accepted. If iTerm2 consumes it as Copy, add a profile key mapping for Command+C with **Send Hex Code: `0x03`**, or **Copy or send ^C** to retain copying when text is selected ([iTerm2 key mappings](https://iterm2.com/documentation-preferences-profiles-keys.html)). No global terminal settings are changed by the harness.
 
 At the idle prompt, **Shift+Enter** inserts a plain newline without a continuation prefix; ordinary **Enter** submits all lines as one question. The `@earendil-works/pi-tui` input adapter negotiates Kitty or iTerm2/xterm modifyOtherKeys reporting and parses complete packets, including fragmented sequences. LF, Escape+Enter and enhanced Shift+Enter sequences are accepted. If your terminal sends the same CR for both keys, configure its Shift+Enter binding to send LF or `Esc [13;2u`; the application cannot distinguish identical bytes. Restart an already running harness to load updated key handling.
 
 At the idle prompt, press **Option+L** (Meta+L, or macOS's composed `¬`) to open a centered, boxed list. Use **Up/Down** to scroll, **Enter** to resume, and **Escape** to cancel. Selection uses an alternate screen and restores the prompt on exit; resizing redraws it. The shortcut is inactive during tool execution and approval prompts. Configure your terminal to send Meta+L if it reserves Option+L for another action.
 
-During each model request, a TTY-only `thinking.` / `thinking..` / `thinking...` indicator rotates until the first streamed text, thinking or tool-input token. It clears on completion, failure and retries; redirected output stays free of animation. Responses are still assembled completely before rendering Markdown or executing tools.
+Streaming is disabled by default. Start with `lolo-agent-harness --streaming` or `npm run start -- --streaming` to enable it. In that mode, a TTY-only `thinking.` / `thinking..` / `thinking...` indicator rotates until the first streamed text, thinking or tool-input token. It clears on completion, failure and retries; redirected output stays free of animation. Responses are still assembled completely before rendering Markdown or executing tools.
 
 `npm run test:integration` runs offline CLI tests against a deterministic loopback model fixture: off/simple/strict warnings, protected direct/symlink reads, mandatory delete confirmation, ANSI filtering, global startup, UUID persistence/resume, and keyboard session switching. Fixtures exercise the SDK and readline CLI with terminal-like child streams; they require no cloud account or real credentials.
 
@@ -92,7 +94,7 @@ Architecture and design are documented in [agent.md](agent.md). Run `npm run tes
 
 Console output renders Markdown using `marked` and `marked-terminal`, with Chalk labels. The feature lives under `src/features/console/` and plugs into the harness via `features: [createConsoleFeature()]`. Add other features by implementing `HarnessFeature` from `src/features/feature.ts`. Tests mirror the feature folders under `test/features/`. Rendering uses installed packages only and does not fetch remote links or images. Set `NO_COLOR=1` to disable ANSI color output.
 
-Set `VERBOSE=1` in `.env` (the default in the example) to log tool names, IDs, and inputs in yellow. Set `VERBOSE=2` to also log results and errors in blue. `VERBOSE=0` silences tool logs. `NO_COLOR` and redirected output disable ANSI styles.
+Set `VERBOSE=1` in `.env` to log tool names, IDs, and inputs in yellow. Set `VERBOSE=2` to also log results and errors in blue. `VERBOSE=0` is the default and silences tool logs. `-v` overrides it with level 1; `-vv` selects level 2. CLI overrides affect only the current invocation and never rewrite `.env` files or save verbosity/streaming options in session data. `NO_COLOR` and redirected output disable ANSI styles.
 
 Configure `GUARD_RAILS` in `.env`:
 
@@ -127,7 +129,7 @@ import { Agent } from './src/agent.ts';
 import { createConsoleFeature } from './src/features/console/index.ts';
 import { createGuardRailsFeature } from './src/features/guard-rails/index.ts';
 
-const MODEL = process.env.MODEL ?? 'qwen3.5:4b';
+const MODEL = process.env.MODEL ?? 'qwen3.5:9b';
 const agent = new Agent({
   model: MODEL,
   features: [

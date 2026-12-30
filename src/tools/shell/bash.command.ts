@@ -1,3 +1,4 @@
+import { cancellationSignal } from '../../features/cancellation/index.ts';
 import { exec } from 'node:child_process';
 import { resolve } from 'node:path';
 import { z } from 'zod';
@@ -21,6 +22,8 @@ export default defineTool({
       timeout: timeoutMs ?? 30000,
       maxBuffer: 1024 * 1024,
       encoding: 'utf8',
+      signal: cancellationSignal(),
+      killSignal: cancellationSignal() ? 'SIGKILL' : 'SIGTERM',
     }, (error, stdout, stderr) => {
       const result = { stdout, stderr, exitCode: error ? error.code ?? null : 0, signal: error?.signal ?? null };
       if (error) {

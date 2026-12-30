@@ -15,3 +15,8 @@ test('Ctrl+D exits for legacy and extended terminal packets without treating key
   for (const packet of ['\u0004', '\u001b[100;5u', '\u001b[27;5;100~']) assert.equal(inputAction(packet), 'exit');
   assert.equal(inputAction('\u001b[100;5:3u'), 'ignore');
 });
+
+test('Ctrl+C is an explicit interrupt, including extended key packets', () => {
+  for (const packet of ['\u0003', '\u001b[99;5u', '\u001b[27;5;99~', '\u001b[99;9u']) assert.equal(inputAction(packet), 'interrupt');
+  assert.equal(inputAction('\u001b[99;5:3u'), 'ignore');
+});

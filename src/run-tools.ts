@@ -8,6 +8,7 @@ import { runTool, ToolFactory, type AgentTool } from './tools.ts';
 
 export interface RunToolsOptions {
   tools: readonly AgentTool[] | ToolFactory;
+  signal?: AbortSignal;
   features?: readonly HarnessFeature[];
   executionAllowed?: boolean;
   blockedReason?: string;
@@ -29,6 +30,10 @@ export async function runTools(
       type: 'tool_result', tool_use_id: call.id, content: message, is_error: true,
     });
     const exhausted = options.context?.budget.pauseReason();
+    if (options.signal?.aborted) {
+      results.push(failure('Agent interrupted before tool execution.'));
+      continue;
+    }
     if (options.executionAllowed === false || exhausted) {
       results.push(failure(exhausted ?? options.blockedReason ?? 'Tool round limit reached'));
       continue;
@@ -46,18 +51,20 @@ export async function runTools(
         }
       }
       if (allowed) {
+        options.signal?.throwIfAborted();
         for (const feature of features) await feature.onToolStart?.(call);
         if (fileGuards.length && fileGuards.every(feature => feature.authorizeTool)) {
           for (const access of inspected.fileAccess ?? []) approvedFiles.add(`${access.path}:${access.reason}`);
         }
         result = await withFileAccess(async access => {
+          options.signal?.throwIfAborted();
           const key = `${access.path}:${access.reason}`;
           if (approvedFiles.has(key)) return true;
           if (!fileGuards.length) return process.env.GUARD_RAILS === 'off';
           for (const feature of fileGuards) if (!await feature.authorizeFile!(access, inspected)) return false;
           approvedFiles.add(key);
           return true;
-        }, () => withDeletionApproval(requiresDeleteConfirmation(inspected, factory.find(call.name)), () => runTool(call, factory, options.context)));
+        }, () => withDeletionApproval(requiresDeleteConfirmation(inspected, factory.find(call.name)), () => { options.signal?.throwIfAborted(); return runTool(call, factory, options.context); }));
       } else {
         result = failure('Tool execution denied by guard rails. Do not retry without user permission.');
       }

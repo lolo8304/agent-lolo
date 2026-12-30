@@ -11,6 +11,11 @@ test('CLI accepts help, list and resume while rejecting ambiguous or unsafe argu
   assert.equal(cliOptions(['-h']).help, true);
   assert.equal(cliOptions(['--list']).list, true);
   assert.equal(cliOptions(['--clean']).clean, true);
+  assert.equal(cliOptions(['--streaming']).streaming, true);
+  assert.equal(cliOptions([]).streaming, undefined);
+  assert.deepEqual(cliOptions(['-v']).verbose, [true]);
+  assert.deepEqual(cliOptions(['-vv']).verbose, [true, true]);
+  assert.equal(cliOptions(['--streaming', '-vv']).streaming, true);
   assert.deepEqual(cliOptions([]), { __proto__: null });
   const id = '99560fbe-74c4-4f48-a8f6-c3df9f20b5da';
   assert.equal(cliOptions(['-s', id]).session, id);
@@ -26,8 +31,9 @@ test('sessions round trip full tool context with UUIDs, metadata and private per
       { role: 'user' as const, content: 'task' },
       { role: 'assistant' as const, content: [{ type: 'tool_use' as const, id: 'call1', name: 'read_file', input: { path: 'hello' } }] },
       { role: 'user' as const, content: [{ type: 'tool_result' as const, tool_use_id: 'call1', content: 'result' }] },
+      { role: 'assistant' as const, content: 'Complete answer' },
     ];
-    await session.save(history);
+    await session.completeTurn(history);
     const path = join(home, 'sessions', session.data.id, 'context.json');
     assert.deepEqual(JSON.parse(await readFile(path, 'utf8')).messages, history);
     if (process.platform !== 'win32') assert.equal((await stat(path)).mode & 0o777, 0o700);
@@ -61,7 +67,7 @@ test('interrupted tool calls receive unknown-outcome errors without replay or hi
   assert.deepEqual(recoverHistory([{ role: 'assistant', content: [{ type: 'text', text: 'done' }] }]), [{ role: 'assistant', content: [{ type: 'text', text: 'done' }] }]);
 });
 
-test('sessions stay in memory until a question; the first completed answer saves a stable title', async () => {
+test('sessions stay in memory until a completed Q&A; the first answer saves a stable title', async () => {
   const home = await mkdtemp(join(tmpdir(), 'harness-session-title-'));
   try {
     const session = await Session.open({ home, model: 'local' });
@@ -72,7 +78,7 @@ test('sessions stay in memory until a question; the first completed answer saves
     const messages = [{ role: 'user' as const, content: 'Fix ö keyboard shortcuts' }];
     await session.save(messages);
     const path = join(home, 'sessions', session.data.id, 'context.json');
-    assert.equal(JSON.parse(await readFile(path, 'utf8')).title, undefined);
+    assert.deepEqual(await readdir(join(home, 'sessions')), []);
     await session.completeTurn([...messages, { role: 'assistant', content: 'Done' }]);
     assert.equal(JSON.parse(await readFile(path, 'utf8')).title, 'Fix ö keyboard shortcuts');
     await session.completeTurn([{ role: 'user', content: 'A later topic' }, { role: 'assistant', content: 'Changed' }]);
@@ -92,7 +98,7 @@ test('clean requires explicit confirmation and removes only sessions, preserving
     assert.equal(await cleanSessions(async () => { confirmations++; return true; }, home), 0);
     assert.equal(confirmations, 0);
     const session = await Session.open({ home, model: 'local' });
-    await session.save([{ role: 'user', content: 'Question' }]);
+    await session.completeTurn([{ role: 'user', content: 'Question' }, { role: 'assistant', content: 'Answer' }]);
     await writeFile(join(home, '.env'), 'MODEL=local');
     await mkdir(join(home, 'tokens'));
     await writeFile(join(home, 'tokens', 'synthetic'), 'fixture');

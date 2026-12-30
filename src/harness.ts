@@ -19,6 +19,7 @@ export class AgentHarness {
 
   private readonly options: {
     model: string;
+    signal?: AbortSignal;
     initialMessages?: readonly Anthropic.MessageParam[];
     onHistoryChange?: (messages: readonly Anthropic.MessageParam[]) => Promise<void>;
     system?: string;
@@ -52,6 +53,7 @@ export class AgentHarness {
     this.running = true;
     const start = this.messages.length;
     const sendModel: CreateMessage = async request => {
+      this.options.signal?.throwIfAborted();
       if (this.options.validateXML) await validateXMLRequest(request);
       const parentReason = parentBudget?.pauseReason();
       if (parentReason) throw parentBudget!.pause(parentReason);
@@ -120,8 +122,10 @@ export class AgentHarness {
           if (response.stop_reason === 'max_tokens') throw new Error('Model response exceeded max_tokens');
           return response;
         }
+        this.options.signal?.throwIfAborted();
         const results = await runTools(response.content, {
           tools: this.toolFactory,
+          signal: this.options.signal,
           features: this.options.features,
           executionAllowed: !pauseReason && round < maxRounds,
           blockedReason: pauseReason,
@@ -136,9 +140,9 @@ export class AgentHarness {
         if (round >= maxRounds) throw new Error('Model continued tool use after the tool round limit');
       }
     } catch (error) {
-      // Keep a failed or interrupted turn out of future API requests.
+      // Ordinary failed turns roll back; cancellation preserves checkpoints for recovery.
       // Tool side effects cannot be rolled back by this history rollback.
-      if (!(error instanceof BudgetPausedError) && !(error instanceof ContextPausedError) && !(error instanceof ModelToolCallError)) this.messages.splice(start);
+      if (!this.options.signal?.aborted && !(error instanceof BudgetPausedError) && !(error instanceof ContextPausedError) && !(error instanceof ModelToolCallError)) this.messages.splice(start);
       throw error;
     } finally {
       this.running = false;

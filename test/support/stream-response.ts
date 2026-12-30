@@ -16,3 +16,11 @@ export function streamResponse(response: ServerResponse, message: { id: string; 
   send({ type: 'message_stop' });
   response.end();
 }
+
+export function modelResponse(response: ServerResponse, message: Parameters<typeof streamResponse>[1], streaming: boolean): void {
+  if (streaming) streamResponse(response, message);
+  else {
+    response.setHeader('content-type', 'application/json');
+    response.end(JSON.stringify({ ...message, type: 'message', role: 'assistant', stop_sequence: null }));
+  }
+}

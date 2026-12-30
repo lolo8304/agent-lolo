@@ -22,8 +22,9 @@ The security skill supports JavaScript/TypeScript, but its current reference set
 | --- | --- | --- |
 | Home/global CLI | `src/features/home/`, `bin/` | Seed missing packaged defaults, preserve user edits, owner-only 0700, isolated HARNESS_HOME tests |
 | Prompt input | `src/features/terminal-input/` | Negotiate extended keys, buffer full packets, consume soft Enter before readline, restore terminal modes |
-| Thinking indicator | `src/features/thinking/` | Start per model call, clear at first streamed token/end, no timer leaks or non-TTY animation |
-| Sessions/picker | `src/features/sessions/` | Defer snapshots until a question; stable completed-turn titles; local dates; confirmed cleanup; sanitize labels and restore terminal state |
+| Cancellation | `src/features/cancellation/` | Share abort signals with phases/processes; retain committed session history; stop future calls after interrupt |
+| Thinking indicator | `src/features/thinking/` | Opt-in --streaming only; start per model call, clear at first streamed token/end, no timer leaks or non-TTY animation |
+| Sessions/picker | `src/features/sessions/` | Defer snapshots until a completed first Q&A; stable completed-turn titles; local dates; confirmed cleanup; sanitize labels and restore terminal state |
 | Console/Markdown | `src/features/console/` | Sanitize before parsing and at the final writer; preserve only supported styles |
 | Guard rails | `src/features/guard-rails/` | Use the common approval gate; retain mandatory one-time delete approval |
 | File access | `src/features/file-access/` | Check lexical, canonical and opened targets; prompt for protected access in guarded modes |
