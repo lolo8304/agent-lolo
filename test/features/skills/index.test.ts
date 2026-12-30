@@ -30,6 +30,9 @@ test('built-in TypeScript skills match tasks and explicit names without changing
       ['Implement a TypeScript service', 'typescript-testable-design', 'setInterval'],
       ['Write deterministic tests', 'typescript-testable-design', 'no real elapsed time'],
       ['Use $typescript-testable-design', 'typescript-testable-design', 'Arrange'],
+      ['Add a proper .gitignore for Node.js and TypeScript', 'typescript-gitignore', 'node_modules/'],
+      ['Check ignored files', 'typescript-gitignore', 'git check-ignore'],
+      ['Use $typescript-gitignore', 'typescript-gitignore', 'bin/'],
     ]) {
       const original = request(prompt);
       const before = structuredClone(original);

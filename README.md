@@ -49,7 +49,7 @@ Deletion operations and recognized shell deletion commands always require fresh 
 
 Set `MAX_TOOL_ROUNDS=10` in your `.env` to cap tool batches per question. Reaching the limit pauses with conversation and tool results preserved; send a new prompt to continue.
 
-Skills for TypeScript setup, writing, building, sequential CLI testing, running, testable code design and systematic debugging are selected at each new prompt. Add repository overrides in `skills/skill-*.md`, or name a skill explicitly, such as `$typescript-testable-design` or `$systematic-debugging`. See the [skill format and selection rules](skills.md#runtime-markdown-skills). Set `SKILLS=0` to disable automatic loading.
+Skills for TypeScript setup, writing, building, sequential CLI testing, running, testable code design, `.gitignore` rules and systematic debugging are selected at each new prompt. Add repository overrides in `skills/skill-*.md`, or name a skill explicitly, such as `$typescript-gitignore` or `$systematic-debugging`. See the [skill format and selection rules](skills.md#runtime-markdown-skills). Set `SKILLS=0` to disable automatic loading.
 
 ## Development and documentation
 

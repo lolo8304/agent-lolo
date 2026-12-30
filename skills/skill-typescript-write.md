@@ -10,6 +10,22 @@ For a demonstrated bug, reproduce it with a failing regression test before the f
 
 Use strict, maintainable TypeScript compatible with the configured runtime. In native Node.js 26 type-stripping projects, use ES modules, explicit type-only imports and erasable syntax. Reuse existing helpers rather than duplicating execution or policy logic. Never weaken selected guard rails to make code work.
 
+## Interactive terminal games
+
+When the requested interface is a terminal game, implement a visible, playable screen with working controls. Status logs, startup banners and coordinates alone do not satisfy that request. Node canvas draws into memory and does not display a terminal playfield. Preserve a requested browser or desktop interface instead of automatically converting every game to terminal output.
+
+Separate game state and physics from input, rendering and process lifecycle. For a terminal renderer, build a character grid with the playfield, moving objects, scores and state-dependent instructions. Map logical coordinates into available terminal columns and rows, account for character-cell proportions, and keep rendering free of state mutations. Handle resize and terminals too small for the playfield.
+
+Redraw the same screen using cursor positioning and process.stdout.write, preferably with an alternate screen and hidden cursor. Assemble each frame before writing it, avoid clearing the entire screen on every frame, and handle output backpressure without accumulating stale frames. Keep diagnostic logs out of active frames. Do not gate terminal rendering on DISPLAY or the existence of browser globals; check input/output TTY capabilities and provide a clear noninteractive outcome when unsupported.
+
+Give one component ownership of the update/render loop; do not start a second interval in the entry point when start() already owns it. Keep simulation timing predictable and redraw at a suitable terminal rate. Imports must not launch the application, repeated start calls must not leak timers, and stopping must release owned resources.
+
+Use parsed keyboard events, such as Node readline.emitKeypressEvents with raw input, rather than polling stdin one character at a time against complete arrow-key sequences. Implement all advertised controls: movement, start/pause, restart and quit as appropriate. Standard terminal input usually has no key-release events; use keypress/repeat movement or a bounded movement timeout instead of permanently latched pressed flags. Keep the menu visible until the intended start action and prevent AI from simultaneously overriding a player-controlled object.
+
+Check gameplay rules as well as presentation. Clamp paddles to bounds and limit AI movement toward its target. For Pong, top/bottom edges bounce the ball, while missed left/right goals score; horizontal wall reflections must not prevent scoring. Verify score increments, serving, pause/resume, restart and the win condition with deterministic tests.
+
+Restore prior terminal/input settings on normal quit, Ctrl+C and handled failures. Clear timers, remove owned listeners, restore cursor visibility, leave the alternate screen and release stdin without altering unrelated listeners. Keep cleanup safe to call more than once. Test frame generation and game rules without a real terminal, then verify actual animation, controls, resizing and cleanup in a managed PTY when available. Captured logs or a passing type check alone do not establish playability; retain the supervised runtime deadline and report any interactive verification limit.
+
 Verify changes with the project's type check and appropriate focused tests, running commands sequentially. Finish required coverage or build checks and report the actual results and remaining limitations.
 
 Always run TypeScript test or start commands as managed background tasks with stdout and stderr piped into captured output. Allow at most 20 seconds from launch; if still running, kill the supervised process and its tracked children, collect output, confirm termination and report the timeout. Run one command at a time. Use supervisor deadlines rather than sleeps/intervals in application or test code, and report missing supervision capabilities instead of launching an untracked bare `&` process.
