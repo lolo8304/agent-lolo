@@ -28,8 +28,12 @@ if (options.help) { stdout.write(HELP); process.exit(0); }
 const home = await initializeHome();
 process.env.HARNESS_HOME = home.directory;
 const configuration = await loadConfiguration(home.directory);
-const GUARD_RAILS = parseGuardRailsMode(process.env.GUARD_RAILS);
-const MODEL = process.env.MODEL ?? 'qwen3.5:9b';
+const configuredModel = process.env.MODEL ?? 'qwen3.5:9b';
+const MODEL = options.model ?? configuredModel;
+const GUARD_RAILS = parseGuardRailsMode(options['guard-rails'] ?? process.env.GUARD_RAILS);
+// In-memory environment only: nested helpers inherit the effective run configuration.
+if (options.model !== undefined) process.env.MODEL = MODEL;
+if (options['guard-rails'] !== undefined) process.env.GUARD_RAILS = GUARD_RAILS;
 const consoleFeature = createConsoleFeature({ verbose: options.verbose ? Math.min(2, options.verbose.length) : Number(process.env.VERBOSE ?? 0) });
 for (const path of configuration.loaded) consoleFeature.write(`Loaded configuration: ${path}`);
 consoleFeature.write(`Create or edit ${configuration.project} for your own project settings if needed.`);
@@ -52,7 +56,7 @@ if (options.list) {
 if (GUARD_RAILS === 'off') consoleFeature.warning(GUARD_RAILS_OFF_WARNING);
 try { await verifyOllama(process.env.OLLAMA_BASE_URL ?? 'http://localhost:11434', MODEL); }
 catch (error) { consoleFeature.error(error instanceof Error ? error.message : String(error)); process.exit(1); }
-let session = await Session.open({ id: options.session, model: MODEL });
+let session = await Session.open({ id: options.session, model: configuredModel });
 const initialMessages = recoverHistory(session.data.messages);
 await session.save(initialMessages);
 if (options.session) consoleFeature.write(`Session: ${session.data.id} (resumed)`);
@@ -117,7 +121,7 @@ try {
       const prompt = await sessionPrompt(terminal, stdin, async () => pickSession(await listSessions(), stdin, stdout, { signal: shutdown.signal, onInterrupt: interrupt }), shutdown.signal);
       if (prompt.exit) { if (prompt.interrupted) interrupt(); break; }
       if (prompt.session) {
-        session = await Session.open({ id: prompt.session, model: MODEL });
+        session = await Session.open({ id: prompt.session, model: configuredModel });
         const history = recoverHistory(session.data.messages);
         await session.save(history);
         agent = makeAgent(history);

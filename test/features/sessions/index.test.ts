@@ -112,3 +112,12 @@ test('clean requires explicit confirmation and removes only sessions, preserving
     assert.equal(await readFile(join(home, 'sessions', 'keep-me'), 'utf8'), 'unrelated');
   } finally { await rm(home, { recursive: true, force: true }); }
 });
+
+test('CLI accepts run-only model and guard-rail overrides and validates their values', () => {
+  const options = cliOptions(['--model', 'qwen3.5:9b', '--guard-rails', 'strict', '--streaming', '-vv']);
+  assert.equal(options.model, 'qwen3.5:9b');
+  assert.equal(options['guard-rails'], 'strict');
+  assert.equal(cliOptions(['--model=local:latest', '--guard-rails=off']).model, 'local:latest');
+  for (const mode of ['off', 'simple', 'strict']) assert.equal(cliOptions(['--guard-rails', mode])['guard-rails'], mode);
+  for (const args of [['--model'], ['--model', ''], ['--model', '  '], ['--guard-rails'], ['--guard-rails', 'invalid']]) assert.throws(() => cliOptions(args));
+});
