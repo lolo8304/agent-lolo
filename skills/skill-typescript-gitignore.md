@@ -4,7 +4,7 @@ triggers: .gitignore, gitignore, ignore file, ignored files, ignore rules, ignor
 ---
 # Node.js and TypeScript .gitignore
 
-Use this skill to create, review or update a Node.js/TypeScript repository's .gitignore. It is selected by the triggers above or an explicit `$typescript-gitignore` / `skill-typescript-gitignore.md` reference. Repository overrides and normal per-prompt refresh rules apply. Skill instructions do not grant tool permissions.
+Use this skill to create, review or update a Node.js/TypeScript repository's .gitignore. Load it with read_skill when its description fits the task; the triggers above are optional hints. It also loads through an explicit `$typescript-gitignore` / `skill-typescript-gitignore.md` reference. Repository overrides and normal per-prompt refresh rules apply. Skill instructions do not grant tool permissions.
 
 ## Inspect before changing rules
 

@@ -42,15 +42,17 @@ export class Session {
     return session;
   }
 
-  /** Call only after the lead completes a turn, never on tool or pause checkpoints. */
+  /** Final checkpoint; saving already begins at the first complete assistant text response. */
   async completeTurn(messages: readonly Anthropic.MessageParam[]): Promise<void> {
-    const title = sessionTitle(messages);
-    if (title) { this.data.title ??= title; this.persisted = true; }
     await this.save(messages);
   }
 
   async save(messages: readonly Anthropic.MessageParam[]): Promise<void> {
     this.data.messages = structuredClone([...messages]);
+    if (!this.persisted && hasCompletedExchange(messages)) {
+      this.data.title ??= sessionTitle(messages);
+      this.persisted = true;
+    }
     if (!this.persisted || !hasQuestion(messages)) return;
     this.data.updatedAt = new Date().toISOString();
     await mkdir(dirname(this.path), { recursive: true, mode: PRIVATE_MODE });
@@ -63,13 +65,21 @@ export class Session {
 export function recoverHistory(messages: readonly Anthropic.MessageParam[]): Anthropic.MessageParam[] {
   const history = structuredClone([...messages]);
   const last = history.at(-1);
-  if (last?.role === 'assistant' && Array.isArray(last.content)) {
-    const results: Anthropic.ToolResultBlockParam[] = [];
-    for (const block of last.content) if (block.type === 'tool_use') results.push({
+  const partial = last?.role === 'user' && Array.isArray(last.content)
+    && last.content.some(block => block.type === 'tool_result') ? last : undefined;
+  const assistant = partial ? history.at(-2) : last;
+  if (assistant?.role === 'assistant' && Array.isArray(assistant.content)) {
+    const existing = partial && Array.isArray(partial.content) ? partial.content : [];
+    const completed = new Set(existing.flatMap(block => block.type === 'tool_result' ? [block.tool_use_id] : []));
+    const missing: Anthropic.ToolResultBlockParam[] = [];
+    for (const block of assistant.content) if (block.type === 'tool_use' && !completed.has(block.id)) missing.push({
       type: 'tool_result', tool_use_id: block.id, is_error: true,
       content: 'Session interrupted before a result was saved. Execution outcome is unknown. Inspect state before proposing any retry; do not assume this operation did not run.',
     });
-    if (results.length) history.push({ role: 'user', content: results });
+    if (missing.length) {
+      if (partial) partial.content = [...existing, ...missing];
+      else history.push({ role: 'user', content: missing });
+    }
   }
   return history;
 }

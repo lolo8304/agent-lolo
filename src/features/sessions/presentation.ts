@@ -14,9 +14,7 @@ function textContent(content: Anthropic.MessageParam['content']): string {
 
 /** A local, bounded excerpt avoids an extra model call or changing the conversation. */
 export function sessionTitle(messages: readonly Anthropic.MessageParam[]): string | undefined {
-  const answer = messages.at(-1);
-  if (answer?.role !== 'assistant' || !plain(textContent(answer.content))) return undefined;
-  if (Array.isArray(answer.content) && answer.content.some(block => block.type === 'tool_use')) return undefined;
+  if (!hasCompletedExchange(messages)) return undefined;
   const question = messages.find(message => message.role === 'user' && plain(textContent(message.content)));
   if (!question) return undefined;
   const text = plain(textContent(question.content));
@@ -39,12 +37,12 @@ export function hasQuestion(messages: readonly Anthropic.MessageParam[]): boolea
   return messages.some(message => message.role === 'user' && Boolean(plain(textContent(message.content))));
 }
 
+/** A complete lead response with visible text qualifies, including text alongside tool calls. */
 export function hasCompletedExchange(messages: readonly Anthropic.MessageParam[]): boolean {
   let question = false;
   for (const message of messages) {
     if (message.role === 'user' && plain(textContent(message.content))) question = true;
-    if (question && message.role === 'assistant' && plain(textContent(message.content))
-      && !(Array.isArray(message.content) && message.content.some(block => block.type === 'tool_use'))) return true;
+    if (question && message.role === 'assistant' && plain(textContent(message.content))) return true;
   }
   return false;
 }

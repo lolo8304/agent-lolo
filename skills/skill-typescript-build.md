@@ -17,16 +17,18 @@ For an emitting Node.js project with src/ input and dist/ output, an illustrativ
 ```json
 {
   "check": "tsc --noEmit -p tsconfig.json",
-  "prebuild": "npm run check",
+  "prebuild": "npm run check && node --input-type=module -e \"import { rmSync } from 'node:fs'; rmSync('dist', { recursive: true, force: true });\"",
   "build": "tsc --noEmitOnError -p tsconfig.json",
   "prestart": "npm run build",
   "start": "node dist/index.js"
 }
 ```
 
+The prebuild cleanup uses Node’s built-in filesystem API to remove the generated dist directory, including stale files from renamed or deleted sources; tsc recreates it during compilation. Keep the cleanup path fixed to the configured generated output directory and never point it at source files or user data. Creating this script does not authorize executing deletion: obtain fresh one-time deletion confirmation before running it, including indirectly through build/start hooks and in guard-rails off mode. An always-allow decision is insufficient.
+
 The matching tsconfig defines appropriate module/target/strict settings, rootDir: src and outDir: dist, and includes the intended build sources without globally disabling emit. Keep tests outside rootDir in a suitable separate check/test configuration if necessary. Do not copy native-only import settings into an emitting build without checking their output constraints; .ts import specifiers may need the project's supported extension-rewriting configuration or .js specifiers for emitted Node ESM.
 
-With normal npm lifecycle hooks enabled, npm run build runs prebuild first; npm start runs prestart, which invokes build and its prebuild check, before starting Node. In this example the order is check, build, start. A failed check or build must prevent startup. --noEmitOnError prevents an unsuccessful compilation from emitting JavaScript/declarations; it does not delete stale artifacts or universally prevent compiler-cache updates. Do not launch existing dist files after a failed build. Check an intentional ignore-scripts policy instead of assuming hooks ran or silently overriding it.
+With normal npm lifecycle hooks enabled, npm run build runs prebuild first; npm start runs prestart, which invokes build and its prebuild check, before starting Node. In this example the order is check, clear dist, build, start. A failed check or build must prevent startup. --noEmitOnError prevents an unsuccessful compilation from emitting JavaScript/declarations; it does not delete stale artifacts or universally prevent compiler-cache updates. Do not launch existing dist files after a failed build. Check an intentional ignore-scripts policy instead of assuming hooks ran or silently overriding it.
 
 Do not manually run check/prebuild/build again when the selected npm command already invokes that chain. Do not call npm run build from prebuild or npm start from prestart: that creates recursive lifecycle execution. npm run check alone performs validation and emits no JavaScript; it is not proof that dist/index.js exists or is current. npm start alone does not imply a build unless the project's scripts explicitly arrange one.
 

@@ -27,6 +27,9 @@ export function createConsoleFeature(options: {
   let spent = 0;
   return {
     name: 'console',
+    onContextCompacted(counters) {
+      write(`${style.yellow(`context> compressed; counters reset: ~${counters.tokens} tokens, ${counters.steps} steps, ${counters.toolRounds} tool rounds.`)}\n`);
+    },
     onContextAdded(addition) {
       if (verbosity() >= 1) {
         const path = sanitizeTerminalText(addition.path).replace(/[\n\t]/g, ' ');

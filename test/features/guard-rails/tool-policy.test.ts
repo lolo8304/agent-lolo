@@ -4,7 +4,7 @@ import { mkdtemp, readFile, writeFile, mkdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ToolPolicy, DEFAULT_SIMPLE_TOOLS } from '../../../src/features/guard-rails/tool-policy.ts';
-import { createGuardRailsFeature, gate, parseGateDecision } from '../../../src/features/guard-rails/index.ts';
+import { createGuardRailsFeature, gate, parseGateDecision, permissionHash } from '../../../src/features/guard-rails/index.ts';
 
 const call = { id: 'x', name: 'write_file', input: {} };
 
@@ -23,19 +23,19 @@ test('initializes configuration, records session approvals once, and resets them
     let prompts = 0;
     const feature = createGuardRailsFeature({ mode: 'strict', policy, confirm: async () => { prompts++; return 'always'; } });
     assert.equal(await feature.authorizeTool?.(call, undefined), true);
-    assert.equal(await feature.authorizeTool?.({ ...call, input: { different: true } }, undefined), true);
-    await policy.allowForSession('write_file');
+    assert.equal(await feature.authorizeTool?.({ ...call, id: 'another' }, undefined), true);
+    await policy.remember(permissionHash(call), 'always');
     assert.equal(prompts, 1);
-    assert.equal(await readFile(join(directory, 'manual-tools.txt'), 'utf8'), 'write_file\n');
+    assert.equal(await readFile(join(directory, 'manual-tools.txt'), 'utf8'), `${permissionHash(call)} always\n`);
     const next = await ToolPolicy.open(directory);
-    assert.equal(next.sessionAllowed.size, 0);
+    assert.equal(next.decisions.size, 0);
     assert.equal(await readFile(join(directory, 'manual-tools.txt'), 'utf8'), '');
     const nextFeature = createGuardRailsFeature({ mode: 'strict', policy: next, confirm: async () => 'deny' });
     assert.equal(await nextFeature.authorizeTool?.(call, undefined), false);
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
-test('allow once prompts again and deny grants nothing; neither writes session approvals', async () => {
+test('allow once prompts again and deny is remembered by hash', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'agent-once-'));
   try {
     const policy = await ToolPolicy.open(directory);
@@ -43,9 +43,10 @@ test('allow once prompts again and deny grants nothing; neither writes session a
     const feature = createGuardRailsFeature({ mode: 'strict', policy, confirm: async () => ++prompts === 1 ? 'once' : 'deny' });
     assert.equal(await feature.authorizeTool?.(call, undefined), true);
     assert.equal(await feature.authorizeTool?.(call, undefined), false);
+    assert.equal(await feature.authorizeTool?.(call, undefined), false);
     assert.equal(prompts, 2);
-    assert.equal(policy.sessionAllowed.size, 0);
-    assert.equal(await readFile(join(directory, 'manual-tools.txt'), 'utf8'), '');
+    assert.equal(policy.decisions.size, 1);
+    assert.equal(await readFile(join(directory, 'manual-tools.txt'), 'utf8'), `${permissionHash(call)} deny\n`);
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
@@ -73,8 +74,8 @@ test('failed persistence denies always approval and does not grant it in memory'
     await mkdir(join(directory, 'manual-tools.txt'));
     const feature = createGuardRailsFeature({ mode: 'strict', policy, confirm: async () => 'always' });
     assert.equal(await feature.authorizeTool?.(call, undefined), false);
-    assert.equal(policy.sessionAllowed.size, 0);
-    await assert.rejects(policy.allowForSession('bad\nname'), /Invalid tool name/);
+    assert.equal(policy.decisions.size, 0);
+    await assert.rejects(policy.remember('bad\nname', 'always'), /Invalid permission decision/);
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 

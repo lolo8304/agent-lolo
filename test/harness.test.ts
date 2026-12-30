@@ -226,7 +226,7 @@ test('token limit on a text response pauses while preserving the response', asyn
   assert.equal(agent.messages.length, 2);
 });
 
-test('context compaction model calls share task budgets and keep the full transcript', async () => {
+test('context compaction renews budgets, reports every model call and keeps the full transcript', async () => {
   const { createContextFeature } = await import('../src/features/context/index.ts');
   let calls = 0;
   let summaries = 0;
@@ -243,10 +243,10 @@ test('context compaction model calls share task budgets and keep the full transc
   await agent.run('Remember marker ORCHID. ' + 'x'.repeat(4000));
   await agent.run('second');
   const before = JSON.stringify(agent.messages);
-  await assert.rejects(agent.run('third'), /Agent paused: model step limit/);
-  assert.equal(calls, 3);
+  await agent.run('third');
+  assert.equal(calls, 4);
   assert.equal(summaries, 1);
-  assert.equal(usages, 3);
+  assert.equal(usages, 4);
   assert.match(JSON.stringify(agent.messages), /ORCHID/);
   assert.deepEqual(agent.messages.slice(0, 4), JSON.parse(before));
 });
@@ -317,4 +317,132 @@ test('tool XML retries respect the model step budget', async () => {
   await assert.rejects(agent.run('task'), /Agent paused: model step limit/);
   assert.equal(requests, 1);
   assert.equal(agent.messages.length, 1);
+});
+
+
+test('token exhaustion automatically compacts, resets to compressed context and executes pending tools once', async () => {
+  const { createContextFeature } = await import('../src/features/context/index.ts');
+  let mainCalls = 0;
+  let summaries = 0;
+  let starts = 0;
+  const original = 'Remember ORCHID. ' + 'x'.repeat(60000);
+  const agent = new AgentHarness({ model: 'test', tools, maxTaskTokens: 20000, maxTokens: 1000,
+    initialMessages: [{ role: 'user', content: original }, { role: 'assistant', content: 'Noted' }],
+    features: [createContextFeature(), { name: 'observe', onToolStart() { starts++; } }],
+    createMessage: async request => {
+      if (typeof request.system === 'string' && request.system.startsWith('Summarize')) {
+        summaries++;
+        return { ...response([{ type: 'text', text: 'User asked to remember ORCHID.' }]), usage: { input_tokens: 3000, output_tokens: 10 } } as Anthropic.Message;
+      }
+      if (++mainCalls === 1) return { ...response([call('once')], 'tool_use'), usage: { input_tokens: 19990, output_tokens: 10 } } as Anthropic.Message;
+      assert.match(JSON.stringify(request.messages), /ORCHID/);
+      assert.ok(JSON.stringify(request.messages).length < 3000);
+      assert.ok(request.max_tokens > 0);
+      return response([{ type: 'text', text: 'done' }]);
+    },
+  });
+  assert.equal((await agent.run('calculate 2 + 3')).stop_reason, 'end_turn');
+  assert.equal(mainCalls, 2);
+  assert.equal(summaries, 1);
+  assert.equal(starts, 1);
+  assert.equal(agent.messages[0].content, original);
+  assert.equal((agent.messages[4].content as Anthropic.ToolResultBlockParam[])[0].is_error, undefined);
+});
+
+
+test('failed automatic compaction preserves complete tool blocks and stops without execution', async () => {
+  const { createContextFeature } = await import('../src/features/context/index.ts');
+  for (const kind of ['incomplete', 'oversize'] as const) {
+    let starts = 0;
+    const agent = new AgentHarness({ model: 'test', tools, maxSteps: 1, maxTaskTokens: 10000,
+      features: [createContextFeature(), { name: 'observe', onToolStart() { starts++; } }],
+      createMessage: async request => {
+        if (typeof request.system === 'string' && request.system.startsWith('Summarize')) {
+          return response([{ type: 'text', text: kind === 'oversize' ? 'x'.repeat(100000) : 'partial' }], kind === 'incomplete' ? 'max_tokens' : 'end_turn');
+        }
+        return { ...response([call('pending')], 'tool_use'), usage: { input_tokens: 10000, output_tokens: 1 } } as Anthropic.Message;
+      },
+    });
+    await assert.rejects(agent.run('task ' + 'x'.repeat(12000)), /Agent paused:/);
+    assert.equal(starts, 0);
+    assert.equal(agent.messages.length, 3);
+    const results = agent.messages[2].content as Anthropic.ToolResultBlockParam[];
+    assert.equal(results.length, 1);
+    assert.equal(results[0].tool_use_id, 'pending');
+    assert.equal(results[0].is_error, true);
+  }
+});
+
+test('successful compaction renews steps and tool rounds until the task finishes', async () => {
+  const { createContextFeature } = await import('../src/features/context/index.ts');
+  let calls = 0;
+  let summaries = 0;
+  let starts = 0;
+  const agent = new AgentHarness({ model: 'test', tools, maxSteps: 1, maxToolRounds: 1,
+    features: [createContextFeature(), { name: 'observe', onToolStart() { starts++; } }],
+    createMessage: async request => {
+      if (typeof request.system === 'string' && request.system.startsWith('Summarize')) {
+        summaries++;
+        return response([{ type: 'text', text: 'Continue calculating. Earlier calculations succeeded.' }]);
+      }
+      calls++;
+      return calls <= 3 ? response([call(`once-${calls}`)], 'tool_use') : response([{ type: 'text', text: 'done' }]);
+    },
+  });
+  await agent.run('Complete three calculations. ' + 'x'.repeat(12000));
+  assert.equal(calls, 4);
+  assert.equal(starts, 3);
+  assert.ok(summaries >= 3);
+  const results = agent.messages.flatMap(message => Array.isArray(message.content)
+    ? message.content.filter(block => block.type === 'tool_result') : []);
+  assert.equal(results.length, 3);
+  assert.ok(results.every(result => result.type === 'tool_result' && !result.is_error));
+});
+
+test('each tool result is persisted before the next tool starts and survives a later model failure', async () => {
+  const { mkdtemp, readFile, rm, readdir } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { z } = await import('zod');
+  const { defineTool } = await import('../src/tools.ts');
+  const { Session } = await import('../src/features/sessions/index.ts');
+  const home = await mkdtemp(join(tmpdir(), 'harness-live-checkpoint-'));
+  try {
+    const session = await Session.open({ home, model: 'test' });
+    const path = join(home, 'sessions', session.data.id, 'context.json');
+    const readSaved = async () => JSON.parse(await readFile(path, 'utf8')).messages as Anthropic.MessageParam[];
+    let calls = 0;
+    const tool = defineTool({ name: 'checkpoint_probe', description: 'Inspect synthetic session checkpoints between sequential fixture tools.', schema: z.object({ index: z.number() }),
+      run: async ({ index }) => {
+        const saved = await readSaved();
+        if (index === 1) {
+          assert.equal(saved.length, 2);
+          assert.match(JSON.stringify(saved[1]), /I will run both tools/);
+        } else {
+          const partial = saved.at(-1)!.content as Anthropic.ToolResultBlockParam[];
+          assert.equal(partial.length, 1);
+          assert.equal(partial[0].tool_use_id, 'first');
+          assert.equal(partial[0].content, 'result 1');
+        }
+        return `result ${index}`;
+      },
+    });
+    const harness = new AgentHarness({ model: 'test', tools: [tool], onHistoryChange: messages => session.save(messages),
+      createMessage: async () => {
+        if (++calls === 1) {
+          assert.deepEqual(await readdir(join(home, 'sessions')), []);
+          return response([{ type: 'text', text: 'I will run both tools.' },
+            call('first', 'checkpoint_probe', { index: 1 }), call('second', 'checkpoint_probe', { index: 2 })], 'tool_use');
+        }
+        throw new Error('model offline after tool checkpoints');
+      },
+    });
+    await assert.rejects(harness.run('Run two tools'), /model offline/);
+    const saved = await readSaved();
+    assert.deepEqual(saved, harness.messages);
+    assert.equal(saved.length, 3);
+    const results = saved.at(-1)!.content as Anthropic.ToolResultBlockParam[];
+    assert.equal(results.length, 2);
+    assert.ok(results.every(result => !result.is_error));
+  } finally { await rm(home, { recursive: true, force: true }); }
 });

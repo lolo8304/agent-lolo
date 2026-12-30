@@ -39,10 +39,15 @@ export function budget(options: BudgetOptions = {}) {
       if (steps >= maxSteps) return `model step limit reached (${maxSteps})`;
       return undefined;
     },
-    beforeModelCall() {
-      const reason = this.pauseReason();
+    beforeModelCall(compacting = false) {
+      const reason = compacting ? undefined : this.pauseReason();
       if (reason) throw this.pause(reason);
       steps++;
+    },
+    resetAfterCompaction(contextTokens: number) {
+      if (!Number.isSafeInteger(contextTokens) || contextTokens < 0) throw new Error('Invalid compressed context token count');
+      tokens = contextTokens;
+      steps = 0;
     },
     recordUsage(usage: Anthropic.Usage | undefined) {
       // SDK responses contain usage; undefined supports injected test transports.

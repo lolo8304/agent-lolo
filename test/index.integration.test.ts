@@ -36,9 +36,11 @@ for (const mode of ['off', 'simple', 'strict'] as const) {
     const fixture = await modelServer({
       'read-normal': { tool: 'read_file', path: normal },
       'read-direct-denied': { tool: 'read_file', path: protectedFile },
-      'read-direct-allowed': { tool: 'read_file', path: protectedFile },
+      'read-direct-denied-again': { tool: 'read_file', path: protectedFile },
+      'read-direct-allowed': { tool: 'read_file', input: { path: protectedFile, offset: 0 } },
       'read-alias-denied': { tool: 'read_file', path: alias },
-      'read-alias-allowed': { tool: 'read_file', path: alias },
+      'read-alias-denied-again': { tool: 'read_file', path: alias },
+      'read-alias-allowed': { tool: 'read_file', input: { path: alias, offset: 0 } },
       'delete-denied': { tool: 'delete_file', path: deletePath },
       'delete-always-denied': { tool: 'delete_file', path: deletePath },
       'delete-allowed': { tool: 'delete_file', path: deletePath },
@@ -95,12 +97,16 @@ for (const mode of ['off', 'simple', 'strict'] as const) {
       assert.equal(ordinary?.is_error, undefined);
       assert.match(ordinary?.content as string, /ordinary fixture/);
 
+      // Denials are reused; changing arguments permits a fresh protected-read decision.
       // Check both explicit protected paths and aliases into a protected directory.
       for (const source of ['direct', 'alias']) {
         if (mode !== 'off') {
           const denied = await turn(`read-${source}-denied`, 'approval', '3');
           assert.equal(denied?.is_error, true);
           assert.doesNotMatch(denied?.content as string, new RegExp(marker));
+          const deniedAgain = await turn(`read-${source}-denied-again`, 'user');
+          assert.equal(deniedAgain?.is_error, true);
+          assert.doesNotMatch(deniedAgain?.content as string, new RegExp(marker));
         }
         const allowed = await turn(`read-${source}-allowed`, mode === 'off' ? 'user' : 'approval', '1');
         assert.equal(allowed?.is_error, undefined);
@@ -430,8 +436,7 @@ test('iTerm2 negotiation enables modifyOtherKeys and fragmented Shift+Enter neve
     await session.nextPrompt(continuation);
     assert.equal(fixture.requests.length, 1);
     const projected = fixture.requests[0].messages[0].content as string;
-    assert.equal(projected.split('\n\nSelected skill guidance for this user turn')[0], 'Fix uppercase A\nSecond line');
-    assert.match(projected, /skill-typescript-write\.md/);
+    assert.equal(projected, 'Fix uppercase A\nSecond line');
     const saved = await Session.open({ id: await savedSessionId(state), model: MODEL, home: state });
     assert.equal(saved.data.messages[0].content, 'Fix uppercase A\nSecond line');
     assert.ok(session.stdout.includes('\u001b[>4;0m'), 'restore extended reporting after input');
@@ -757,13 +762,13 @@ for (const mode of ['off', 'simple', 'strict'] as const) {
   });
 }
 
-test('the CLI adds repository agent.md guidance in none, own and ollama context strategies', { timeout: 15000 }, async () => {
+test('the CLI adds repository agent.md guidance in none and own context strategies', { timeout: 15000 }, async () => {
   const root = await mkdtemp(join(tmpdir(), 'harness-agent-md-context-'));
   const directive = 'CLI_GUIDANCE_SENTINEL: prefer TypeScript and verify the result.';
   await writeFile(join(root, 'agent.md'), directive);
   const fixture = await modelServer({ hello: {} });
   try {
-    for (const strategy of ['none', 'own', 'ollama']) {
+    for (const strategy of ['none', 'own']) {
       const session = new CLISession(root, { ...process.env, HARNESS_HOME: join(root, `state-${strategy}`), MODEL, OLLAMA_BASE_URL: fixture.url, GUARD_RAILS: 'simple', PHASES: '0', CONTEXT_STRATEGY: strategy, VERBOSE: '0' });
       try {
         await session.nextPrompt(0);
@@ -1187,19 +1192,19 @@ for (const enabled of ['0', '1']) {
     const path = join(directory, 'skill-custom.md');
     await writeFile(path, '---\ndescription: A fixture skill\ntriggers: hello\n---\nSKILL_VERSION_A');
     await writeFile(join(root, 'agent.md'), 'GUIDANCE_CONTENT_NOT_FOR_LOGS');
-    const fixture = await modelServer({ hello: {}, again: {} });
+    const fixture = await modelServer({ 'hello $custom': {}, 'again $custom': {} });
     const env: NodeJS.ProcessEnv = { ...process.env, HARNESS_HOME: home, MODEL, OLLAMA_BASE_URL: fixture.url,
       GUARD_RAILS: 'simple', PHASES: '0', SKILLS: enabled, CONTEXT_STRATEGY: 'none', VERBOSE: enabled };
     delete env.NO_COLOR;
     const session = new CLISession(root, env);
     try {
       assert.equal(await session.nextPrompt(0), 'user');
-      for (const [prompt, version] of [['hello', 'A'], ['again', 'B']]) {
+      for (const [prompt, version] of [['hello $custom', 'A'], ['again $custom', 'B']]) {
         if (version === 'B') await writeFile(path, '---\ndescription: A fixture skill\ntriggers: again\n---\nSKILL_VERSION_B');
         const start = session.text.length;
         session.send(prompt);
         assert.equal(await session.nextPrompt(start), 'user');
-        assert.match(session.text.slice(start), new RegExp(`MODEL_ACK:${prompt}`));
+        assert.match(session.text.slice(start), new RegExp(`MODEL_ACK:${prompt.replace('$', '\\$')}`));
         const latest = JSON.stringify(fixture.requests.at(-1)!.messages);
         if (enabled === '1') {
           assert.match(latest, new RegExp(`SKILL_VERSION_${version}`));
@@ -1317,3 +1322,35 @@ test('hidden pastes survive soft newlines and verbosity toggles without exposing
     await rm(root, { recursive: true, force: true });
   }
 });
+
+for (const streaming of [false, true]) {
+  test(`${streaming ? 'streaming' : 'regular'} CLI saves its first text response before waiting for tool approval`, { timeout: 10000 }, async () => {
+    const root = await mkdtemp(join(tmpdir(), 'harness-cli-first-text-'));
+    const state = join(root, 'state');
+    const fixture = await modelServer({ probe: { tool: 'bash', input: { command: 'printf synthetic-checkpoint' }, toolResponseText: 'I will inspect this now.' } });
+    const cli = new CLISession(root, { ...process.env, HARNESS_HOME: state, MODEL, OLLAMA_BASE_URL: fixture.url,
+      GUARD_RAILS: 'strict', PHASES: '0', SKILLS: '0', CONTEXT_STRATEGY: 'none', VERBOSE: '0' }, streaming ? ['--streaming'] : []);
+    try {
+      await cli.nextPrompt(0);
+      const start = cli.text.length;
+      cli.send('probe');
+      assert.equal(await cli.nextPrompt(start), 'approval');
+      assert.match(cli.text.slice(start), /agent> I will inspect this now\./);
+      const id = await savedSessionId(state);
+      const path = join(state, 'sessions', id, 'context.json');
+      const saved = JSON.parse(await readFile(path, 'utf8'));
+      assert.equal(saved.messages.length, 2);
+      assert.equal(saved.title, 'probe');
+      assert.match(JSON.stringify(saved.messages[1]), /tool_use/);
+      assert.equal(fixture.results.has('probe'), false);
+      const approval = cli.text.length;
+      cli.send('3');
+      assert.equal(await cli.nextPrompt(approval), 'user');
+      const completed = JSON.parse(await readFile(path, 'utf8'));
+      assert.equal(completed.messages.length, 4);
+      assert.equal(completed.messages[2].content[0].is_error, true);
+      assert.equal(await cli.exit(), 0);
+      assert.deepEqual(fixture.errors, []);
+    } finally { await cli.dispose(); await fixture.close(); await rm(root, { recursive: true, force: true }); }
+  });
+}

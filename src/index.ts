@@ -17,7 +17,7 @@ import { stdin, stdout } from 'node:process';
 import { Agent } from './agent.ts';
 import { verifyOllama, listOllamaModels } from './features/ollama/index.ts';
 import { GUARD_RAILS_OFF_WARNING } from './features/guard-rails/warning.ts';
-import { createContextFeature, parseContextStrategy } from './features/context/index.ts';
+import { SUMMARY_TOKENS, createContextFeature, parseContextStrategy } from './features/context/index.ts';
 import { createConsoleFeature } from './features/console/index.ts';
 import { ToolPolicy } from './features/guard-rails/tool-policy.ts';
 import { createGuardRailsFeature, parseGuardRailsMode, parseGateDecision } from './features/guard-rails/index.ts';
@@ -115,7 +115,7 @@ const guardRails = createGuardRailsFeature({
       consoleFeature.write(`Tool permission: ${call.name} (${call.id})\n\n\`\`\`json\n${JSON.stringify(call.input, null, 2)}\n\`\`\``);
       const answer = await terminal.question(call.alwaysConfirm
         ? 'Deletion requires approval: [1] allow once, [3] deny (default): '
-        : 'Allow [1] once, [2] always for this session, [3] deny (default): ', { signal: shutdown.signal });
+        : 'Allow [1] once, [2] always for this exact call this session, [3] deny this exact call this session (default): ', { signal: shutdown.signal });
       return parseGateDecision(answer);
     } finally { await startActiveKeyboard(); }
   },
@@ -172,6 +172,7 @@ const makeAgent = (initialMessages: readonly Anthropic.MessageParam[]) => new Ag
   features: [createContextFeature({
     strategy: parseContextStrategy(process.env.CONTEXT_STRATEGY),
     compactAt: Number(process.env.COMPACT_AT ?? 90_000),
+    summaryTokens: Number(process.env.SUMMARY_TOKENS ?? SUMMARY_TOKENS),
     maxResult: Number(process.env.MAX_RESULT ?? 12_000),
   }), guardRails, consoleFeature, diagnostics, ...(options.streaming ? [createThinkingFeature()] : [])],
 });

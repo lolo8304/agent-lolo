@@ -6,6 +6,17 @@ triggers: test, tests, testing, verify, regression, coverage, npm test
 
 Inspect package.json and existing test/ files to identify the test runner, required environment and focused test command. Tests should mirror src/ under test/ and use synthetic fixtures, isolated state and fake remote providers where applicable. Never read real credentials or mutate real repositories or clusters merely to test code.
 
+For projects that compile tests into .test-dist, add a pretest script to clear stale compiled tests before compilation. Use the existing package manager and align the fixed cleanup path with the test tsconfig outDir. For an npm emitting project, an illustrative scripts block is:
+
+```json
+{
+  "pretest": "node --input-type=module -e \"import { rmSync } from 'node:fs'; rmSync('.test-dist', { recursive: true, force: true });\"",
+  "test": "tsc -p tsconfig.test.json && node --test \".test-dist/test/**/*.test.js\""
+}
+```
+
+With npm lifecycle hooks enabled, npm test runs pretest before compiling and running tests; inspect intentional ignore-scripts policies and avoid redundant manual cleanup. Node’s built-in filesystem API removes the generated directory and the compiler recreates it. Obtain fresh one-time deletion confirmation before executing cleanup, including indirectly through npm test and in off mode; script creation and always-allow decisions do not approve deletion. Keep source files and user data outside the cleanup target. Preserve native type-stripping projects that do not emit test output instead of adding an unnecessary compilation step.
+
 Keep all test dependencies in ES module import statements at the top of the file, before fixtures and test declarations. Use import type for types and consolidate duplicate imports. Do not put imports in test callbacks or use require()/dynamic import() merely to hide dependencies inside tests; inject a collaborator or mock its boundary instead. Preserve required module initialization and side-effect order when moving existing imports.
 
 Use command-line tools. Always launch TypeScript test commands as managed background tasks with stdout and stderr piped into captured output. Run only one validation command at a time: supervise it until completion or its deadline, inspect the exit status and output, then start the next. Background execution does not mean parallel validation or ignoring failures. If the runner supports a serial execution option, use the existing project convention or its documented fixed option when serial test execution is requested.

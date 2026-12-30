@@ -187,8 +187,38 @@ test('agent selects skills in outgoing messages while retained history stays cle
       else assert.doesNotMatch(JSON.stringify(request.messages), /Selected skill guidance/);
       return response([{ type: 'text', text: 'done' }]);
     } });
-    await agent.runAgent('Test the code');
+    await agent.runAgent('Use $typescript-test');
     await agent.runAgent('hello');
-    assert.deepEqual(agent.messages.map(message => message.content), ['Test the code', [{ type: 'text', text: 'done' }], 'hello', [{ type: 'text', text: 'done' }]]);
+    assert.deepEqual(agent.messages.map(message => message.content), ['Use $typescript-test', [{ type: 'text', text: 'done' }], 'hello', [{ type: 'text', text: 'done' }]]);
+  }
+});
+
+test('summary size uses SUMMARY_TOKENS with an explicit Agent override', async () => {
+  const previous = process.env.SUMMARY_TOKENS;
+  try {
+    process.env.SUMMARY_TOKENS = '384';
+    for (const explicit of [undefined, 512]) {
+      let summaries = 0;
+      const agent = new Agent({ model: 'test', tools: [], skills: false, compactAt: 1, summaryTokens: explicit,
+        features: [{ name: 'guidance:agent.md' }],
+        initialMessages: [
+          { role: 'user', content: 'Remember APRICOT ' + 'x'.repeat(5000) }, { role: 'assistant', content: 'Noted' },
+          { role: 'user', content: 'Recent question' }, { role: 'assistant', content: 'Recent answer' },
+        ],
+        createMessage: async request => {
+          if (typeof request.system === 'string' && request.system.startsWith('Summarize')) {
+            summaries++;
+            assert.equal(request.max_tokens, explicit ?? 384);
+            return response([{ type: 'text', text: 'Remember APRICOT.' }]);
+          }
+          return response([{ type: 'text', text: 'done' }]);
+        },
+      });
+      await agent.runAgent('Latest question');
+      assert.equal(summaries, 1);
+    }
+  } finally {
+    if (previous === undefined) delete process.env.SUMMARY_TOKENS;
+    else process.env.SUMMARY_TOKENS = previous;
   }
 });

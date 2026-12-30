@@ -9,7 +9,7 @@ const toolName = /^[a-zA-Z0-9_-]{1,128}$/;
 
 /** One process-session's approvals plus the home-directory simple-mode configuration. */
 export class ToolPolicy {
-  readonly sessionAllowed = new Set<string>();
+  readonly decisions = new Map<string, 'always' | 'deny'>();
   readonly simpleAllowed: ReadonlySet<string>;
   private readonly manualPath: string;
 
@@ -40,16 +40,16 @@ export class ToolPolicy {
     return policy;
   }
 
-  async allowForSession(name: string): Promise<void> {
-    if (!toolName.test(name)) throw new Error('Invalid tool name for session approval');
-    if (this.sessionAllowed.has(name)) return;
+  async remember(hash: string, decision: 'always' | 'deny'): Promise<void> {
+    if (!/^[a-f0-9]{64}$/.test(hash) || !['always', 'deny'].includes(decision)) throw new Error('Invalid permission decision');
+    if (this.decisions.get(hash) === decision) return;
     // Persist before granting: a failed write cannot silently grant approval.
     const file = await open(this.manualPath, constants.O_WRONLY | constants.O_APPEND | (process.platform === 'win32' ? 0 : constants.O_NOFOLLOW), PRIVATE_MODE);
     try {
       const stat = await file.stat();
       if (!stat.isFile() || stat.nlink !== 1) throw new Error('Manual approvals must be a regular file');
-      await file.writeFile(`${name}\n`);
+      await file.writeFile(`${hash} ${decision}\n`);
     } finally { await file.close(); }
-    this.sessionAllowed.add(name);
+    this.decisions.set(hash, decision);
   }
 }

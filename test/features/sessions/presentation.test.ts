@@ -2,11 +2,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { formatSession, sessionTitle } from '../../../src/features/sessions/presentation.ts';
 
-test('titles summarize the first question only after a final answer and retain Unicode', () => {
+test('titles summarize the first question after the first assistant text and retain Unicode', () => {
   assert.equal(sessionTitle([]), undefined);
   assert.equal(sessionTitle([{ role: 'user', content: 'Fix the ö keyboard shortcut' }]), undefined);
   assert.equal(sessionTitle([{ role: 'user', content: 'Fix the ö keyboard shortcut' }, { role: 'assistant', content: [{ type: 'tool_use', id: 'x', name: 'read_file', input: {} }] }]), undefined);
   assert.equal(sessionTitle([{ role: 'user', content: [{ type: 'text', text: '  Fix the ö\n keyboard shortcut  ' }] }, { role: 'assistant', content: 'Done' }]), 'Fix the ö keyboard shortcut');
+  assert.equal(sessionTitle([{ role: 'user', content: 'Fix ö' }, { role: 'assistant', content: [{ type: 'text', text: 'Inspecting.' }, { type: 'tool_use', id: 'x', name: 'read_file', input: {} }] }, { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'x', content: 'ok' }] }]), 'Fix ö');
   assert.equal(sessionTitle([{ role: 'user', content: '\u001b]52;c;SECRET\u0007\u202eA task' }, { role: 'assistant', content: 'Done' }]), 'A task');
   const title = sessionTitle([{ role: 'user', content: 'A lengthy task '.repeat(20) }, { role: 'assistant', content: 'Done' }])!;
   assert.ok([...title].length <= 64);

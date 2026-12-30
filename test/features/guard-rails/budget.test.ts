@@ -38,3 +38,19 @@ test('rejects invalid limits and usage counters', () => {
     if (value !== 0) assert.throws(() => budget().recordUsage(usage(value, 0)), /Invalid model token usage/);
   }
 });
+
+
+test('successful compaction resets tokens and model steps', () => {
+  const task = budget({ maxSteps: 2, maxTaskTokens: 10 });
+  task.beforeModelCall();
+  task.recordUsage(usage(10, 0));
+  task.beforeModelCall(true);
+  task.recordUsage(usage(20, 1));
+  task.resetAfterCompaction(3);
+  assert.equal(task.tokens, 3);
+  assert.equal(task.remainingTokens, 7);
+  assert.equal(task.steps, 0);
+  task.beforeModelCall();
+  assert.equal(task.steps, 1);
+  assert.throws(() => task.resetAfterCompaction(-1), /Invalid compressed/);
+});

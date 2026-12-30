@@ -15,3 +15,13 @@ test('recognized shell deletion asks even with guard rails off, while ordinary c
   assert.equal(prompts, 5);
   assert.equal(requiresDeleteConfirmation({ name: 'bash', id: 'invalid', input: {} }), false);
 });
+
+test('deletion never reuses approvals or denials', async () => {
+  for (const decision of ['once', 'always', 'deny'] as const) {
+    let prompts = 0;
+    const guard = createGuardRailsFeature({ mode: 'strict', confirm: async () => { prompts++; return decision; } });
+    const call = { name: 'delete_file', id: 'delete', input: { path: '/synthetic/file' } };
+    for (let i = 0; i < 2; i++) assert.equal(await guard.authorizeTool?.(call, undefined), decision === 'once');
+    assert.equal(prompts, 2);
+  }
+});

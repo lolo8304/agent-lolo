@@ -13,7 +13,7 @@ export const HELP = `Usage: agent-lolo [--help] [--list] [--clean] [-s <uuid>] [
   --clean         Delete all saved sessions after explicit confirmation
   --session, -s   Resume a saved session UUID and its conversation
 
-A new UUID is allocated unless -s is supplied; saved only after the first completed Q&A.
+A new UUID is allocated unless -s is supplied; saved from the first assistant text response, then checkpointed after every response and tool result.
 State: $HOME/.harness (override with HARNESS_HOME).
 Tools work in the current repository; resuming does not change directories.
 Model: --model, then MODEL environment variable. Inside the agent: /exit, Ctrl+D, or Ctrl+C to quit.

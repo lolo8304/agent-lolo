@@ -92,3 +92,14 @@ Session modal deletion is UUID-scoped, requires fresh Enter confirmation in ever
 ## Background preload
 
 The default warmup is an empty /api/generate POST to the same validated loopback Ollama origin, requesting keep_alive=-1 without generating user-conversation content. Installed-model checks still precede the prompt. Warmup is bounded and cancellable, first inference shares its readiness promise, model switches cancel obsolete pending loads, and exit/failure releases resources after restoring terminal state. Injected readiness never bypasses loopback validation. Tests cover responsive startup, first-question ordering, cancellation, errors and no empty-session persistence; they use isolated local fixtures rather than loading real model weights.
+
+
+## Exact-call permission decisions
+
+Tool-wide always grants previously covered changed arguments. Permission decisions now use SHA-256 over canonical tool arguments, tool name, process working directory and informed protected-file details. Always and deny are reused only for that identity; once and failed prompts ask again. The private audit file stores hashes and decisions, is reset on startup and is never restored as authorization. Tests use synthetic paths and isolated state.
+
+Off mode and explicit simple-mode allow lists remain intentional user policies. Deletion retains fresh confirmation in every mode. Hashes identify calls, not executable contents or filesystem state: changing a script, environment or ordinary target contents can change the effect of a previously approved call. This remains an application approval control, not an OS sandbox. Low-entropy commands may be guessable from their hashes.
+
+## Benchmark lifecycle task scope
+
+The bootstrap benchmark explicitly prohibits deletion and staging/commit/push/remote mutation. Generated package hooks could otherwise hide recognized cleanup behind npm commands outside the independent verifier's normal tool gate. The benchmark now inspects common literal reachable npm lifecycle scripts before execution and rejects recognized cleanup, including named rmSync imports; its ordinary confirmation callback rejects common forbidden Git mutations. Regression tests use synthetic scripts and fresh local repositories. This does not intercept arbitrary JavaScript, shell aliases, dynamic scripts, argument variations or OS-wide deletion; generic bash still runs with account permissions, and off mode retains normal bypass behavior except recognized deletion requiring fresh consent. No guard-rail mode or approval policy was changed globally. All context/recovery snapshots remain owner-only and separate from credentials.

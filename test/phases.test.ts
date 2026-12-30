@@ -61,7 +61,7 @@ test('strict guard rails apply to both delegation and tools inside a phase', asy
 
 test('phase model calls consume the shared task budget and later sibling phases do not start', async () => {
   let modelCalls = 0;
-  const agent = new Agent({ phases: true, model: 'test', tools: [], maxSteps: 2, features: [createGuardRailsFeature({ mode: 'off', confirm: async () => true })], createMessage: async request => {
+  const agent = new Agent({ phases: true, model: 'test', tools: [], contextStrategy: 'none', maxSteps: 2, features: [createGuardRailsFeature({ mode: 'off', confirm: async () => true })], createMessage: async request => {
     modelCalls++;
     return (request.system as string).includes('You are doing one phase')
       ? response([{ type: 'text', text: 'First phase complete.' }])
@@ -92,7 +92,7 @@ test('phase token budgets are charged to the lead, and invalid phase limits fail
 test('phase workers inherit the tool round limit and report a pause instead of a completion note', async () => {
   let workerCalls = 0;
   let leadCalls = 0;
-  const agent = new Agent({ model: 'test', phases: true, maxToolRounds: 1,
+  const agent = new Agent({ model: 'test', phases: true, contextStrategy: 'none', maxToolRounds: 1,
     features: [createGuardRailsFeature({ mode: 'off', confirm: async () => true })],
     createMessage: async request => {
       if ((request.system as string).includes('You are doing one phase')) {

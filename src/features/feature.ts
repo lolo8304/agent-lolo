@@ -15,11 +15,18 @@ export interface ContextAddition {
   path: string;
   change: 'added' | 'updated';
 }
+export interface ContextCompaction {
+  tokens: number;
+  steps: number;
+  toolRounds: number;
+}
 export type NotifyContextAdded = (addition: ContextAddition) => Promise<void>;
 
 /** Optional policy and presentation hooks. */
 export interface HarnessFeature {
   readonly name: string;
+  /** Runtime-bound commands, registered through the normal authorization pipeline. */
+  readonly tools?: readonly ToolCommand[];
   onModelStart?(request?: ModelRequest): void | Promise<void>;
   onModelFirstToken?(): void;
   onModelEnd?(): void | Promise<void>;
@@ -27,8 +34,13 @@ export interface HarnessFeature {
   fork?(phaseName: string): HarnessFeature;
   onPhaseStart?(name: string): void | Promise<void>;
   onPhaseEnd?(name: string, note: string): void | Promise<void>;
+  onContextCompacted?(counters: ContextCompaction): void | Promise<void>;
   onContextAdded?(addition: ContextAddition): void | Promise<void>;
   beforeModelRequest?(request: ModelRequest, callModel: ModelCall, notifyContextAdded?: NotifyContextAdded): ModelRequest | Promise<ModelRequest>;
+  /** Changes only when a new smaller context projection is successfully applied. */
+  contextCompactionVersion?(): number;
+  /** Force a smaller request projection when an active budget is exhausted. */
+  compactContext?(request: ModelRequest, callModel: ModelCall): ModelRequest | Promise<ModelRequest>;
   transformToolResult?(result: Anthropic.ToolResultBlockParam): Anthropic.ToolResultBlockParam | Promise<Anthropic.ToolResultBlockParam>;
   onUsage?(usage: Anthropic.Usage): void | Promise<void>;
   authorizeFile?(access: FileAccessRequest, call: ToolCall): boolean | Promise<boolean>;

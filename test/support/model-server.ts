@@ -13,6 +13,7 @@ export const ANSI_ATTACK = [
 ].join('');
 
 export interface Scenario {
+  toolResponseText?: string;
   tool?: 'read_file' | 'delete_file' | 'bash';
   input?: Record<string, unknown>;
   path?: string;
@@ -63,13 +64,14 @@ export async function modelServer(scenarios: Record<string, Scenario>, options: 
       let content: unknown[];
       let stop_reason: string;
       if (typeof last.content === 'string') {
-        key = last.content.split('\n\nSelected skill guidance for this user turn')[0];
+        key = last.content.split('\n\nSkill catalog (')[0].split('\n\nSelected skill guidance for this user turn')[0];
         const scenario = scenarios[key];
         if (!scenario) throw new Error(`Unknown scenario: ${key}`);
         if (scenario.tool) {
           const toolId = `toolu_${++id}${scenario.maliciousId ? ANSI_ATTACK : ''}`;
           issued.set(toolId, key);
           content = [{ type: 'tool_use', id: toolId, name: scenario.tool, input: scenario.input ?? { path: scenario.path } }];
+          if (scenario.toolResponseText) content.unshift({ type: 'text', text: scenario.toolResponseText });
           stop_reason = 'tool_use';
         } else {
           content = [{ type: 'text', text: `MODEL_ACK:${key}${scenario.maliciousText ? ` ANSI_BEGIN${ANSI_ATTACK}ANSI_END` : ''}` }];

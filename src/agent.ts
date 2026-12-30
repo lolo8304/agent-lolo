@@ -1,3 +1,4 @@
+import { createProgressFeature } from './features/progress/index.ts';
 import { preloadOllama } from './features/ollama/preload.ts';
 import { createGuidanceFeature, type GuidanceSnapshot } from './features/guidance/index.ts';
 import { createSkillsFeature } from './features/skills/index.ts';
@@ -8,7 +9,7 @@ import { createGuardRailsFeature, parseGuardRailsMode } from './features/guard-r
 import { parseValidateXML } from './features/xml-validation/index.ts';
 import { AgentHarness, type CreateMessage } from './harness.ts';
 import type { HarnessFeature } from './features/feature.ts';
-import { CONTEXT, createContextFeature, parseContextStrategy, type ContextStrategy } from './features/context/index.ts';
+import { CONTEXT, SUMMARY_TOKENS, createContextFeature, parseContextStrategy, type ContextStrategy } from './features/context/index.ts';
 import { createRunPhaseTool } from './tools/orchestration/run-phase.ts';
 import { LEAD, PHASE, phaseFeatures } from './features/phases/index.ts';
 import type { TaskBudget } from './features/guard-rails/budget.ts';
@@ -39,6 +40,7 @@ export interface AgentOptions {
   createMessage?: CreateMessage;
   contextStrategy?: ContextStrategy;
   compactAt?: number;
+  summaryTokens?: number;
   maxResult?: number;
 }
 
@@ -85,6 +87,7 @@ export class Agent {
     const context = features.some(feature => feature.name.startsWith('context:')) ? [] : [createContextFeature({
       strategy: parseContextStrategy(options.contextStrategy ?? process.env.CONTEXT_STRATEGY),
       compactAt: options.compactAt ?? Number(process.env.COMPACT_AT ?? 90_000),
+      summaryTokens: options.summaryTokens ?? Number(process.env.SUMMARY_TOKENS ?? SUMMARY_TOKENS),
       maxResult: options.maxResult ?? Number(process.env.MAX_RESULT ?? 12_000),
     })];
     const guidance = features.some(feature => feature.name === 'guidance:agent.md') ? [] : [createGuidanceFeature({
@@ -106,7 +109,8 @@ export class Agent {
         return true;
       },
     })] : [];
-    const allFeatures = [...guidance, ...skills, ...context, ...features];
+    const progress = features.some(feature => feature.name === 'progress:diagnosis') ? [] : [createProgressFeature()];
+    const allFeatures = [...guidance, ...skills, ...context, ...progress, ...features];
     const system = options.system ?? CONTEXT.system;
     const tools = options.tools ?? defaultTools;
     const phasesEnabled = options.phases ?? process.env.PHASES === '1';

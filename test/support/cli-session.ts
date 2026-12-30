@@ -14,7 +14,7 @@ export class CLISession {
 
   constructor(cwd: string, env: NodeJS.ProcessEnv, args: string[] = []) {
     this.child = spawn(process.execPath, [fileURLToPath(new URL('./cli-terminal.ts', import.meta.url)), ...args], {
-      cwd, env, stdio: ['pipe', 'pipe', 'pipe'],
+      cwd, env: { ...env, SKILLS: env.SKILLS ?? '0' }, stdio: ['pipe', 'pipe', 'pipe'],
     });
     this.child.stdout.setEncoding('utf8');
     this.child.stderr.setEncoding('utf8');
@@ -62,7 +62,7 @@ export class CLISession {
     return this.waitFor(() => {
       const text = this.text.slice(from);
       if (text.includes('Deletion requires approval:')) return 'deletion';
-      if (text.includes('Allow [1] once, [2] always for this session')) return 'approval';
+      if (text.includes('Allow [1] once, [2] always for this exact call this session')) return 'approval';
       if (/you(?: verbose2?)?> /.test(text)) return 'user';
     });
   }

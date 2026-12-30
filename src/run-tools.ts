@@ -13,6 +13,8 @@ export interface RunToolsOptions {
   executionAllowed?: boolean;
   blockedReason?: string;
   context?: ToolExecutionContext;
+  /** Persist the completed prefix before starting the next sequential tool. */
+  onResults?(results: readonly Anthropic.ToolResultBlockParam[]): Promise<void>;
 }
 
 /** Every tool_use gets one result, in order; other content is ignored. */
@@ -32,10 +34,12 @@ export async function runTools(
     const exhausted = options.context?.budget.pauseReason();
     if (options.signal?.aborted) {
       results.push(failure('Agent interrupted before tool execution.'));
+      await options.onResults?.(results);
       continue;
     }
     if (options.executionAllowed === false || exhausted) {
       results.push(failure(exhausted ?? options.blockedReason ?? 'Tool round limit reached'));
+      await options.onResults?.(results);
       continue;
     }
     let result: Anthropic.ToolResultBlockParam;
@@ -81,6 +85,7 @@ export async function runTools(
       result = failure(`Tool completion hook failed (tool may already have executed): ${error instanceof Error ? error.message : String(error)}`);
     }
     results.push(result);
+    await options.onResults?.(results);
   }
   return results;
 }

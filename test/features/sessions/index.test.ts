@@ -139,3 +139,48 @@ test('deleting one session requires fresh confirmation and preserves all others 
     assert.equal(await deleteSession(first.data.id, async () => { throw new Error('missing sessions should not prompt'); }, home), false);
   } finally { await rm(home, { recursive: true, force: true }); }
 });
+
+test('the first assistant text checkpoint saves and lists a session before the tool turn finishes', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'harness-session-first-text-'));
+  try {
+    const session = await Session.open({ home, model: 'local' });
+    const question = { role: 'user' as const, content: 'Fix ö keyboard shortcuts' };
+    const tool = { type: 'tool_use' as const, id: 'pending', name: 'read_file', input: { path: 'fixture' } };
+    const path = join(home, 'sessions', session.data.id, 'context.json');
+    for (const content of [[], [{ type: 'text' as const, text: ' \n ' }], [tool]]) {
+      await session.save([question, { role: 'assistant', content }]);
+      assert.deepEqual(await readdir(join(home, 'sessions')), []);
+    }
+    const history = [question, { role: 'assistant' as const, content: [{ type: 'text' as const, text: 'I will inspect the file.' }, tool] }];
+    await session.save(history);
+    const saved = JSON.parse(await readFile(path, 'utf8'));
+    assert.deepEqual(saved.messages, history);
+    assert.equal(saved.title, question.content);
+    assert.equal((await listSessions(home))[0].id, session.data.id);
+    const reopened = await Session.open({ home, model: 'local', id: session.data.id });
+    const recovered = recoverHistory(reopened.data.messages);
+    assert.match(JSON.stringify(recovered.at(-1)), /outcome is unknown/);
+    await reopened.save(recovered);
+    assert.deepEqual(JSON.parse(await readFile(path, 'utf8')).messages, recovered);
+    await reopened.completeTurn([...recovered, { role: 'assistant', content: 'Done.' }]);
+    assert.equal(JSON.parse(await readFile(path, 'utf8')).title, question.content);
+  } finally { await rm(home, { recursive: true, force: true }); }
+});
+
+test('recovery keeps finished results and adds unknown outcomes only for unfinished tools', () => {
+  const assistant = { role: 'assistant' as const, content: [
+    { type: 'tool_use' as const, id: 'finished', name: 'read_file', input: {} },
+    { type: 'tool_use' as const, id: 'unfinished', name: 'read_file', input: {} },
+  ] };
+  const completed = { type: 'tool_result' as const, tool_use_id: 'finished', content: 'saved result' };
+  const history = [assistant, { role: 'user' as const, content: [completed] }];
+  const recovered = recoverHistory(history);
+  assert.equal(recovered.length, 2);
+  const results = recovered[1].content;
+  assert.ok(Array.isArray(results));
+  assert.equal(results.length, 2);
+  assert.deepEqual(results[0], completed);
+  assert.match(JSON.stringify(results[1]), /unfinished.*unknown/);
+  assert.deepEqual(recoverHistory(recovered), recovered);
+  assert.equal(history[1].content.length, 1);
+});

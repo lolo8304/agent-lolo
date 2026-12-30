@@ -60,3 +60,43 @@ test('known write, edit, and bash tools ask even if incorrectly marked read-only
   }
   assert.equal(prompts, 4);
 });
+
+test('always approval matches arguments rather than every call to the tool', async () => {
+  let prompts = 0;
+  const feature = createGuardRailsFeature({ mode: 'strict', confirm: async () => ++prompts === 1 ? 'always' : 'deny' });
+  const first = { id: 'first', name: 'bash', input: { command: 'echo first', cwd: '/tmp' } };
+  assert.equal(await feature.authorizeTool?.(first, undefined), true);
+  assert.equal(await feature.authorizeTool?.({ ...first, id: 'next', input: { cwd: '/tmp', command: 'echo first' } }, undefined), true);
+  assert.equal(await feature.authorizeTool?.({ ...first, input: { command: 'echo second', cwd: '/tmp' } }, undefined), false);
+  assert.equal(prompts, 2);
+});
+
+test('protected approval is limited to the informed path and command', async () => {
+  let prompts = 0;
+  const feature = createGuardRailsFeature({ mode: 'strict', confirm: async () => ++prompts === 1 ? 'always' : 'deny' });
+  const access = { path: '/synthetic/.env', reason: 'environment secrets' };
+  assert.equal(await feature.authorizeFile?.(access, call), true);
+  assert.equal(await feature.authorizeFile?.(access, { ...call, id: 'other' }), true);
+  assert.equal(await feature.authorizeFile?.({ ...access, path: '/other/.env' }, call), false);
+  assert.equal(prompts, 2);
+});
+
+test('denials are reused only for identical calls', async () => {
+  let prompts = 0;
+  const feature = createGuardRailsFeature({ mode: 'strict', confirm: async () => { prompts++; return 'deny'; } });
+  assert.equal(await feature.authorizeTool?.(call, undefined), false);
+  assert.equal(await feature.authorizeTool?.({ ...call, id: 'new' }, undefined), false);
+  assert.equal(prompts, 1);
+  assert.equal(await feature.authorizeTool?.({ ...call, input: { changed: true } }, undefined), false);
+  assert.equal(prompts, 2);
+});
+
+test('ordinary grants cannot approve protected access and changed directories ask again', async () => {
+  let prompts = 0;
+  const feature = createGuardRailsFeature({ mode: 'strict', confirm: async () => ++prompts === 1 ? 'always' : 'deny' });
+  const shell = { ...call, name: 'bash', input: { command: 'echo hello', cwd: '/first' } };
+  assert.equal(await feature.authorizeTool?.(shell, undefined), true);
+  assert.equal(await feature.authorizeTool?.({ ...shell, input: { ...shell.input, cwd: '/second' } }, undefined), false);
+  assert.equal(await feature.authorizeFile?.({ path: '/synthetic/.env', reason: 'environment secrets' }, shell), false);
+  assert.equal(prompts, 3);
+});

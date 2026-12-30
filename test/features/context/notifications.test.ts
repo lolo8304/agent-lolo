@@ -30,7 +30,7 @@ test('yellow context notices report new and changed files without repeating on t
     : response([{ type: 'text', text: 'done' }]) });
   const notices = () => output.filter(line => line.includes('context>'));
   try {
-    await harness.run('workflow-probe');
+    await harness.run('$probe');
     assert.equal(calls, 2);
     assert.equal(notices().length, 2);
     for (const line of notices()) assert.match(line, /\u001b\[33mcontext>/);
@@ -39,16 +39,16 @@ test('yellow context notices report new and changed files without repeating on t
     assert.ok(notices()[0].includes(guidancePath));
     assert.ok(notices()[1].includes(skillPath));
     assert.doesNotMatch(output.join(''), /GUIDANCE_CONTENT_NOT_FOR_LOGS|SKILL_CONTENT_NOT_FOR_LOGS/);
-    await harness.run('workflow-probe');
+    await harness.run('$probe');
     assert.equal(notices().length, 2);
     await writeFile(guidancePath, 'UPDATED_GUIDANCE_CONTENT');
     await writeFile(skillPath, skill('UPDATED_SKILL_CONTENT'));
-    await harness.run('workflow-probe');
+    await harness.run('$probe');
     assert.equal(notices().length, 4);
     assert.match(notices()[2], /updated agent\.md:/);
     assert.match(notices()[3], /updated skill:/);
     await harness.run('unrelated');
-    await harness.run('workflow-probe');
+    await harness.run('$probe');
     assert.equal(notices().length, 5, 'a deselected skill reports its return to context');
     assert.match(notices()[4], /added skill:/);
     await rm(guidancePath);
@@ -59,4 +59,36 @@ test('yellow context notices report new and changed files without repeating on t
     assert.match(notices()[5], /added agent\.md:/);
     assert.doesNotMatch(JSON.stringify(harness.messages), /context>|GUIDANCE_CONTENT|SKILL_CONTENT/);
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('compaction and counter resets are announced once in quiet mode without entering history', async () => {
+  const { createContextFeature } = await import('../../../src/features/context/index.ts');
+  for (const recovery of [false, true]) {
+    const output: string[] = [];
+    let calls = 0;
+    const original = 'Remember ORCHID. ' + 'x'.repeat(12000);
+    const harness = new AgentHarness({ model: 'test', tools: [calculate], maxTaskTokens: 10000,
+      initialMessages: [
+        { role: 'user', content: original }, { role: 'assistant', content: 'Noted' },
+        { role: 'user', content: 'Recent question' }, { role: 'assistant', content: 'Recent answer' },
+      ],
+      features: [createContextFeature({ compactAt: recovery ? 90000 : 1 }),
+        createConsoleFeature({ verbose: 0, color: false, write: text => output.push(text) })],
+      createMessage: async request => {
+        if (typeof request.system === 'string' && request.system.startsWith('Summarize')) {
+          return response([{ type: 'text', text: 'The user asked to remember ORCHID.' }]);
+        }
+        if (++calls === 1) return { ...response([{ type: 'tool_use', id: 'once', name: 'calculate', input: { operation: 'add', a: 1, b: 2 } }], 'tool_use'),
+          usage: { input_tokens: recovery ? 10000 : 1, output_tokens: 1 } } as Anthropic.Message;
+        return response([{ type: 'text', text: 'done' }]);
+      },
+    });
+    await harness.run('Calculate');
+    const notices = output.filter(line => line.includes('context> compressed'));
+    assert.equal(notices.length, 1);
+    assert.match(notices[0], /counters reset: ~\d+ tokens, 0 steps, 0 tool rounds/);
+    assert.doesNotMatch(notices[0], /\u001b/);
+    assert.equal(harness.messages[0].content, original);
+    assert.doesNotMatch(JSON.stringify(harness.messages), /counters reset|context> compressed/);
+  }
 });
