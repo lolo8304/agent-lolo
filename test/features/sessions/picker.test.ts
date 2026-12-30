@@ -47,3 +47,10 @@ test('picker arrows, resize, selection, cancel and empty lists restore terminal 
   }
   assert.equal(await pickSession([], { isTTY: false } as ReadStream, {} as WriteStream), undefined);
 });
+
+test('picker presents titles before UUIDs and keeps Unicode and box alignment', () => {
+  const item = { ...sessions[0], title: 'Fix ö shortcuts 界' };
+  const frame = pickerFrame([item], 0, 160, 24);
+  assert.match(frame, /\d{2}\.\d{2}\.\d{4} - Fix ö shortcuts 界 \(session-0\) local \/repo\/0/);
+  assert.doesNotMatch(frame, /Fix \?/);
+});

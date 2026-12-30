@@ -1,0 +1,12 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { inputAction } from '../../../src/features/terminal-input/index.ts';
+
+test('terminal packet parser distinguishes iTerm2, Kitty and legacy soft Enter from submit', () => {
+  for (const packet of ['\n', '\u001b\r', '\u001b[27;2;13~', '\u001b[13;2u', '\u001b[13;2~']) assert.equal(inputAction(packet), 'newline');
+  for (const packet of ['\r', '\u001b[13u', '\u001b[27;1;13~']) assert.equal(inputAction(packet), 'submit');
+  assert.equal(inputAction('\u001b[13;2:3u'), 'ignore', 'release events must not insert or submit');
+  assert.equal(inputAction('\u001bl'), 'picker');
+  assert.equal(inputAction('¬'), 'picker');
+  assert.equal(inputAction('hello'), 'edit');
+});

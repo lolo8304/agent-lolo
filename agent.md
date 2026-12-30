@@ -224,3 +224,15 @@ Security hardening also replaces the entire GitHub subprocess environment after 
 CLI parsing supports --help/-h, --list, --session/-s. Help does not initialize state or require Ollama; listing requires no model connection. Resume uses current configuration and cwd, warning on a changed project. Fresh processes still start with fresh approvals and budgets.
 
 `features/sessions/picker` intercepts Option+L only at the idle question, aborts that question, and temporarily isolates readline key listeners. It renders a centered scrolling box on an alternate screen using ansi-escapes. Session metadata is sanitized and reduced to printable cells; only fixed library screen controls and trusted Chalk styles bypass the text filter. Enter switches the lead Agent/history; Escape cancels. Raw mode, cursor, screen and listeners are restored in finally. The picker redraws on resize.
+
+### Session presentation, deferred persistence and prompt input
+
+New UUIDs remain in memory until a nonblank user question reaches a checkpoint; idle exits create no session directory. Session.completeTurn is called only after the lead completes successfully. It assigns a stable, sanitized first-question excerpt as the title, without a model call; tool/pause checkpoints do not assign a title. The optional title field keeps old snapshots readable. Empty legacy histories are hidden from lists. Presentation formats local activity dates as DD.MM.YYYY, then title, UUID, model and cwd. Picker cells preserve Unicode graphemes and use string-width for terminal alignment.
+
+--clean requests a fresh explicit DELETE confirmation even in off mode and removes only UUID entries under the sessions directory. It runs without a model connection and preserves tokens and configuration. Automated tests never clean real home state.
+
+At the idle prompt, the terminal-input adapter uses @earendil-works/pi-tui to negotiate extended keyboard reporting and buffer complete key packets before delegating ordinary editing to readline and consumes soft-newline and picker keys before readline can submit. LF, Meta+Return and distinct Shift+Return/CSI sequences insert newlines; CR submits the accumulated lines. Continuations display no prefix. Identical CR encodings for shifted/unshifted Enter require a terminal key binding. Tool approvals retain their own ordinary readline prompt.
+
+### Model lifecycle and thinking indicator
+
+CreateMessage accepts an optional first-token callback. The default local Anthropic transport uses messages.stream(), observes the first text/thinking/inputJson delta, and returns finalMessage() so history and tool execution still use complete blocks. The harness fires onModelStart, onModelFirstToken (once) and onModelEnd (finally) for each budgeted request, including context calls and retries. features/thinking is a TTY-only timer with fixed text, ansi-escapes cursor controls, and per-phase forked state. It clears on the first token or failure/end and never animates non-TTY output.

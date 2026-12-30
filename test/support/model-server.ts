@@ -1,3 +1,4 @@
+import { streamResponse } from './stream-response.ts';
 import { createServer } from 'node:http';
 import type Anthropic from '@anthropic-ai/sdk';
 
@@ -65,7 +66,7 @@ export async function modelServer(scenarios: Record<string, Scenario>) {
         content = [{ type: 'text', text: `MODEL_ACK:${key}` }];
         stop_reason = 'end_turn';
       }
-      response.end(JSON.stringify({ id: `msg_${++id}`, type: 'message', role: 'assistant', model: MODEL, content, stop_reason, stop_sequence: null, usage: { input_tokens: 10, output_tokens: 5 } }));
+      streamResponse(response, { id: `msg_${++id}`, model: MODEL, content, stop_reason, usage: { input_tokens: 10, output_tokens: 5 } });
     } catch (error) {
       errors.push(error instanceof Error ? error.message : String(error));
       response.statusCode = 500;

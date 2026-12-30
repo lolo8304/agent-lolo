@@ -1,19 +1,20 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, writeFile, mkdir, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile, mkdir, rm, stat, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Session, listSessions, recoverHistory } from '../../../src/features/sessions/index.ts';
+import { Session, listSessions, recoverHistory, cleanSessions } from '../../../src/features/sessions/index.ts';
 import { cliOptions, HELP } from '../../../src/features/sessions/cli.ts';
 
 test('CLI accepts help, list and resume while rejecting ambiguous or unsafe arguments', () => {
   assert.match(HELP, /-s <uuid>/);
   assert.equal(cliOptions(['-h']).help, true);
   assert.equal(cliOptions(['--list']).list, true);
+  assert.equal(cliOptions(['--clean']).clean, true);
   assert.deepEqual(cliOptions([]), { __proto__: null });
   const id = '99560fbe-74c4-4f48-a8f6-c3df9f20b5da';
   assert.equal(cliOptions(['-s', id]).session, id);
-  for (const args of [['--list', '-h'], ['-s', '../bad'], ['--bogus'], ['-s'], ['positional']]) assert.throws(() => cliOptions(args));
+  for (const args of [['--clean', '--list'], ['--list', '-h'], ['-s', '../bad'], ['--bogus'], ['-s'], ['positional']]) assert.throws(() => cliOptions(args));
 });
 
 test('sessions round trip full tool context with UUIDs, metadata and private permissions', async () => {
@@ -58,4 +59,50 @@ test('interrupted tool calls receive unknown-outcome errors without replay or hi
   assert.deepEqual(recoverHistory([]), []);
   assert.deepEqual(recoverHistory([{ role: 'assistant', content: 'done' }]), [{ role: 'assistant', content: 'done' }]);
   assert.deepEqual(recoverHistory([{ role: 'assistant', content: [{ type: 'text', text: 'done' }] }]), [{ role: 'assistant', content: [{ type: 'text', text: 'done' }] }]);
+});
+
+test('sessions stay in memory until a question; the first completed answer saves a stable title', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'harness-session-title-'));
+  try {
+    const session = await Session.open({ home, model: 'local' });
+    assert.deepEqual(await readdir(join(home, 'sessions')), []);
+    await session.save([]);
+    await session.save([{ role: 'user', content: ' \n ' }]);
+    assert.deepEqual(await readdir(join(home, 'sessions')), []);
+    const messages = [{ role: 'user' as const, content: 'Fix ö keyboard shortcuts' }];
+    await session.save(messages);
+    const path = join(home, 'sessions', session.data.id, 'context.json');
+    assert.equal(JSON.parse(await readFile(path, 'utf8')).title, undefined);
+    await session.completeTurn([...messages, { role: 'assistant', content: 'Done' }]);
+    assert.equal(JSON.parse(await readFile(path, 'utf8')).title, 'Fix ö keyboard shortcuts');
+    await session.completeTurn([{ role: 'user', content: 'A later topic' }, { role: 'assistant', content: 'Changed' }]);
+    assert.equal((await Session.open({ home, model: '', id: session.data.id })).data.title, 'Fix ö keyboard shortcuts');
+    assert.equal((await listSessions(home))[0].title, 'Fix ö keyboard shortcuts');
+    // Legacy empty snapshots remain readable but are excluded from session lists.
+    await writeFile(path, JSON.stringify({ ...session.data, title: undefined, messages: [] }));
+    assert.equal((await Session.open({ home, model: '', id: session.data.id })).data.title, undefined);
+    assert.deepEqual(await listSessions(home), []);
+  } finally { await rm(home, { recursive: true, force: true }); }
+});
+
+test('clean requires explicit confirmation and removes only sessions, preserving configuration and tokens', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'harness-session-clean-'));
+  try {
+    let confirmations = 0;
+    assert.equal(await cleanSessions(async () => { confirmations++; return true; }, home), 0);
+    assert.equal(confirmations, 0);
+    const session = await Session.open({ home, model: 'local' });
+    await session.save([{ role: 'user', content: 'Question' }]);
+    await writeFile(join(home, '.env'), 'MODEL=local');
+    await mkdir(join(home, 'tokens'));
+    await writeFile(join(home, 'tokens', 'synthetic'), 'fixture');
+    await writeFile(join(home, 'sessions', 'keep-me'), 'unrelated');
+    assert.equal(await cleanSessions(async count => { assert.equal(count, 1); return false; }, home), 0);
+    assert.equal((await listSessions(home)).length, 1);
+    assert.equal(await cleanSessions(async count => { assert.equal(count, 1); return true; }, home), 1);
+    assert.deepEqual(await listSessions(home), []);
+    assert.equal(await readFile(join(home, '.env'), 'utf8'), 'MODEL=local');
+    assert.equal(await readFile(join(home, 'tokens', 'synthetic'), 'utf8'), 'fixture');
+    assert.equal(await readFile(join(home, 'sessions', 'keep-me'), 'utf8'), 'unrelated');
+  } finally { await rm(home, { recursive: true, force: true }); }
 });

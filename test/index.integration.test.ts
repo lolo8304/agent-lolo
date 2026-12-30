@@ -1,6 +1,8 @@
+import { createServer } from 'node:http';
+import { Session } from '../src/features/sessions/index.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, realpath, symlink, access, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, realpath, symlink, access, rm, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CLISession } from './support/cli-session.ts';
@@ -186,10 +188,12 @@ test('CLI saves a UUID session, lists it offline, and resumes the complete histo
     assert.equal(await session.exit(), 0);
     const saved = JSON.parse(await readFile(join(state, 'sessions', id, 'context.json'), 'utf8'));
     assert.equal(saved.messages.length, 2);
+    assert.equal(saved.title, 'first');
     session = new CLISession(root, { ...env, OLLAMA_BASE_URL: 'http://127.0.0.1:1' }, ['--list']);
     await session.waitFor(() => session.text.includes(id) ? true : undefined);
     await session.dispose();
     assert.doesNotMatch(session.errors, /Ollama is unavailable/);
+    assert.match(session.text, new RegExp(`\\d{2}\\.\\d{2}\\.\\d{4} - first \\(${id}\\)`));
     session = new CLISession(root, env, ['-s', id]);
     await session.nextPrompt(0);
     assert.match(session.text, /\(resumed\)/);
@@ -202,7 +206,9 @@ test('CLI saves a UUID session, lists it offline, and resumes the complete histo
     assert.equal(request.messages[0].content, 'first');
     assert.match(JSON.stringify(request.messages[1]), /MODEL_ACK:first/);
     assert.equal(request.messages[2].content, 'second');
-    assert.equal(JSON.parse(await readFile(join(state, 'sessions', id, 'context.json'), 'utf8')).messages.length, 4);
+    const resumed = JSON.parse(await readFile(join(state, 'sessions', id, 'context.json'), 'utf8'));
+    assert.equal(resumed.messages.length, 4);
+    assert.equal(resumed.title, 'first');
     assert.deepEqual(fixture.errors, []);
   } finally { await session.dispose(); await fixture.close(); await rm(root, { recursive: true, force: true }); }
 });
@@ -245,6 +251,178 @@ test('Option+L opens the boxed session picker and arrow/Enter resumes selected h
     const afterBox = session.text.length;
     session.sendRaw('\u001b');
     await session.nextPrompt(afterBox);
+    assert.equal(await session.exit(), 0);
+    assert.deepEqual(fixture.errors, []);
+  } finally { await session.dispose(); await fixture.close(); await rm(root, { recursive: true, force: true }); }
+});
+
+test('exiting without asking a question does not save a session', { timeout: 10000 }, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'harness-idle-'));
+  const state = join(root, 'state');
+  const fixture = await modelServer({});
+  const session = new CLISession(root, { ...process.env, HARNESS_HOME: state, MODEL, OLLAMA_BASE_URL: fixture.url, GUARD_RAILS: 'simple' });
+  try {
+    await session.nextPrompt(0);
+    assert.match(session.text, /Session: [a-f0-9-]{36}/);
+    assert.equal(await session.exit(), 0);
+    assert.deepEqual(await readdir(join(state, 'sessions')), []);
+    assert.deepEqual(fixture.requests, []);
+  } finally { await session.dispose(); await fixture.close(); await rm(root, { recursive: true, force: true }); }
+});
+
+for (const mode of ['off', 'simple', 'strict']) {
+  test(`--clean confirms before deleting sessions even in ${mode} mode`, { timeout: 15000 }, async () => {
+    const root = await mkdtemp(join(tmpdir(), 'harness-clean-cli-'));
+    const state = join(root, 'state');
+    const record = await Session.open({ home: state, model: MODEL });
+    await record.completeTurn([{ role: 'user', content: 'Question' }, { role: 'assistant', content: 'Answer' }]);
+    const path = join(state, 'sessions', record.data.id, 'context.json');
+    const env = { ...process.env, HARNESS_HOME: state, OLLAMA_BASE_URL: 'http://127.0.0.1:1', GUARD_RAILS: mode };
+    let session = new CLISession(root, env, ['--clean']);
+    try {
+      await session.waitFor(() => session.text.includes('Type DELETE to confirm') ? true : undefined);
+      await access(path);
+      session.send('no');
+      assert.equal(await session.waitForExit(), 0);
+      await access(path);
+      assert.match(session.text, /No sessions deleted/);
+      session = new CLISession(root, env, ['--clean']);
+      await session.waitFor(() => session.text.includes('Type DELETE to confirm') ? true : undefined);
+      await access(path);
+      session.send('DELETE');
+      assert.equal(await session.waitForExit(), 0);
+      await assert.rejects(access(path));
+      assert.match(session.text, /Deleted 1 sessions/);
+      await access(join(state, '.env'));
+      await access(join(state, 'allow-simple-tools.txt'));
+      assert.doesNotMatch(session.errors, /Ollama is unavailable/);
+    } finally { await session.dispose(); await rm(root, { recursive: true, force: true }); }
+  });
+}
+
+test('Shift+Enter adds newlines without sending and Enter submits the complete question', { timeout: 15000 }, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'harness-multiline-'));
+  const state = join(root, 'state');
+  const fixture = await modelServer({ 'First line\nSecond line\nThird line\nFourth line\nFifth line': {} });
+  const session = new CLISession(root, { ...process.env, HARNESS_HOME: state, MODEL, OLLAMA_BASE_URL: fixture.url, GUARD_RAILS: 'simple', PHASES: '0', CONTEXT_STRATEGY: 'none' });
+  try {
+    await session.nextPrompt(0);
+    const id = /Session: ([a-f0-9-]{36})/.exec(session.text)![1];
+    let from = session.stdout.length;
+    session.sendRaw('First line\n');
+    await session.continuation(from);
+    assert.equal(fixture.requests.length, 0);
+    assert.deepEqual(await readdir(join(state, 'sessions')), []);
+    from = session.stdout.length;
+    session.sendRaw('Second line\u001b\r');
+    await session.continuation(from);
+    assert.equal(fixture.requests.length, 0);
+    from = session.stdout.length;
+    session.sendRaw('Third line\u001b[13;2u');
+    await session.continuation(from);
+    assert.equal(fixture.requests.length, 0);
+    from = session.stdout.length;
+    session.sendRaw('Fourth line\u001b[13;2~');
+    await session.continuation(from);
+    assert.equal(fixture.requests.length, 0);
+    from = session.stdout.length;
+    const submitStart = session.text.length;
+    session.send('Fifth line');
+    await session.nextPrompt(submitStart);
+    assert.equal(fixture.requests.length, 1);
+    assert.doesNotMatch(session.text, /\.\.\.>/);
+    assert.equal(fixture.requests[0].messages[0].content, 'First line\nSecond line\nThird line\nFourth line\nFifth line');
+    assert.equal(await session.exit(), 0);
+    const saved = JSON.parse(await readFile(join(state, 'sessions', id, 'context.json'), 'utf8'));
+    assert.equal(saved.title, 'First line Second line Third line Fourth line Fifth line');
+    assert.equal(saved.messages[0].content, 'First line\nSecond line\nThird line\nFourth line\nFifth line');
+    assert.deepEqual(fixture.errors, []);
+  } finally { await session.dispose(); await fixture.close(); await rm(root, { recursive: true, force: true }); }
+});
+
+test('thinking dots rotate while waiting and stop at the first streamed token before completion', { timeout: 15000 }, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'harness-thinking-'));
+  const firstToken = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  const server = createServer(async (request, response) => {
+    if (request.url === '/api/tags') {
+      response.setHeader('content-type', 'application/json');
+      response.end(JSON.stringify({ models: [{ name: MODEL }] }));
+      return;
+    }
+    let body = '';
+    for await (const chunk of request) body += chunk;
+    assert.equal(JSON.parse(body).stream, true);
+    response.setHeader('content-type', 'text/event-stream');
+    const send = (event: Record<string, unknown>) => response.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+    send({ type: 'message_start', message: { id: 'thinking-fixture', type: 'message', role: 'assistant', model: MODEL, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 0 } } });
+    await firstToken.promise;
+    send({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } });
+    send({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Arrived' } });
+    await finish.promise;
+    send({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: ' and completed' } });
+    send({ type: 'content_block_stop', index: 0 });
+    send({ type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 4 } });
+    send({ type: 'message_stop' });
+    response.end();
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  const session = new CLISession(root, { ...process.env, HARNESS_HOME: join(root, 'state'), MODEL, OLLAMA_BASE_URL: `http://127.0.0.1:${address.port}`, GUARD_RAILS: 'simple', PHASES: '0', CONTEXT_STRATEGY: 'none', VERBOSE: '0' });
+  try {
+    await session.nextPrompt(0);
+    const start = session.text.length;
+    session.send('hello');
+    await session.waitFor(() => session.text.slice(start).includes('thinking...') ? true : undefined);
+    assert.doesNotMatch(session.text.slice(start), /agent>/);
+    const tokenStart = session.stdout.length;
+    firstToken.resolve();
+    await session.waitFor(() => session.stdout.length > tokenStart && session.stdout.endsWith('\u001b[1G\u001b[2K') ? true : undefined);
+    const stopped = session.stdout;
+    await new Promise(resolve => setTimeout(resolve, 350));
+    assert.equal(session.stdout, stopped, 'spinner must stop while the remainder of the stream is pending');
+    finish.resolve();
+    await session.nextPrompt(start);
+    assert.match(session.text, /Arrived and completed/);
+    assert.equal(await session.exit(), 0);
+  } finally {
+    firstToken.resolve(); finish.resolve();
+    await session.dispose();
+    server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('iTerm2 negotiation enables modifyOtherKeys and fragmented Shift+Enter never submits', { timeout: 15000 }, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'harness-iterm-'));
+  const state = join(root, 'state');
+  const fixture = await modelServer({ 'Fix uppercase A\nSecond line': {} });
+  const session = new CLISession(root, { ...process.env, HARNESS_HOME: state, TERM_PROGRAM: 'iTerm.app', MODEL, OLLAMA_BASE_URL: fixture.url, GUARD_RAILS: 'simple', PHASES: '0', CONTEXT_STRATEGY: 'none', VERBOSE: '0' });
+  try {
+    await session.nextPrompt(0);
+    assert.ok(session.stdout.includes('\u001b[?u'), 'app must query extended key reporting');
+    const negotiationStart = session.stdout.length;
+    session.sendRaw('\u001b[?62;4;6;22c');
+    await session.waitFor(() => session.stdout.slice(negotiationStart).includes('\u001b[>4;2m') ? true : undefined);
+    const start = session.text.length;
+    session.sendRaw('Fix uppercase \u001b[27;2;65~');
+    await session.waitFor(() => session.text.slice(start).includes('Fix uppercase A') ? true : undefined);
+    const softStart = session.stdout.length;
+    session.sendRaw('\u001b[27;2;');
+    await new Promise(resolve => setTimeout(resolve, 5));
+    assert.equal(fixture.requests.length, 0);
+    session.sendRaw('13~');
+    await session.continuation(softStart);
+    assert.equal(fixture.requests.length, 0);
+    assert.deepEqual(await readdir(join(state, 'sessions')), []);
+    const continuation = session.text.length;
+    session.sendRaw('Second line\r');
+    await session.nextPrompt(continuation);
+    assert.equal(fixture.requests.length, 1);
+    assert.equal(fixture.requests[0].messages[0].content, 'Fix uppercase A\nSecond line');
+    assert.ok(session.stdout.includes('\u001b[>4;0m'), 'restore extended reporting after input');
     assert.equal(await session.exit(), 0);
     assert.deepEqual(fixture.errors, []);
   } finally { await session.dispose(); await fixture.close(); await rm(root, { recursive: true, force: true }); }

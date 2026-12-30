@@ -1,14 +1,15 @@
+import { sessionTitle, hasQuestion } from './presentation.ts';
 import type Anthropic from '@anthropic-ai/sdk';
 import { randomUUID } from 'node:crypto';
-import { mkdir, readdir, lstat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, readdir, lstat, rm } from 'node:fs/promises';
+import { join, dirname } from 'node:path';
 import { z } from 'zod';
 import { harnessDirectory, PRIVATE_MODE, restrictPermissions } from '../home/index.ts';
 import { readCredential, writePrivateFile } from '../authentication/store.ts';
 
 const uuid = z.uuid();
 const message = z.object({ role: z.enum(['user', 'assistant']), content: z.union([z.string(), z.array(z.object({ type: z.string() }).passthrough())]) });
-const record = z.object({ version: z.literal(1), id: uuid, createdAt: z.iso.datetime(), updatedAt: z.iso.datetime(), cwd: z.string(), model: z.string(), messages: z.array(message) });
+const record = z.object({ version: z.literal(1), id: uuid, title: z.string().trim().min(1).max(256).optional(), createdAt: z.iso.datetime(), updatedAt: z.iso.datetime(), cwd: z.string(), model: z.string(), messages: z.array(message) });
 export type SessionRecord = Omit<z.infer<typeof record>, 'messages'> & { messages: Anthropic.MessageParam[] };
 
 async function sessionRoot(home: string): Promise<string> {
@@ -32,16 +33,23 @@ export class Session {
       if (data.id !== id) throw new Error('Session ID does not match its directory');
       return new Session(data, path);
     }
-    await mkdir(directory, { mode: PRIVATE_MODE });
     const now = new Date().toISOString();
     const session = new Session({ version: 1, id, createdAt: now, updatedAt: now, cwd: options.cwd ?? process.cwd(), model: options.model, messages: [] }, path);
-    await session.save([]);
     return session;
+  }
+
+  /** Call only after the lead completes a turn, never on tool or pause checkpoints. */
+  async completeTurn(messages: readonly Anthropic.MessageParam[]): Promise<void> {
+    this.data.title ??= sessionTitle(messages);
+    await this.save(messages);
   }
 
   async save(messages: readonly Anthropic.MessageParam[]): Promise<void> {
     this.data.messages = structuredClone([...messages]);
+    if (!hasQuestion(messages)) return;
     this.data.updatedAt = new Date().toISOString();
+    await mkdir(dirname(this.path), { recursive: true, mode: PRIVATE_MODE });
+    await restrictPermissions(dirname(this.path));
     await writePrivateFile(this.path, JSON.stringify(this.data, null, 2) + '\n');
   }
 }
@@ -66,8 +74,17 @@ export async function listSessions(home = harnessDirectory()): Promise<Omit<Sess
   const sessions: Omit<SessionRecord, 'messages'>[] = [];
   for (const id of await readdir(directory)) {
     if (!uuid.safeParse(id).success || !(await lstat(join(directory, id))).isDirectory()) continue;
-    const { messages: _, ...metadata } = (await Session.open({ id, home, model: '' })).data;
-    sessions.push(metadata);
+    const { messages, ...metadata } = (await Session.open({ id, home, model: '' })).data;
+    if (hasQuestion(messages)) sessions.push(metadata);
   }
   return sessions.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}
+
+/** Explicit, fresh confirmation is mandatory regardless of the configured guard mode. */
+export async function cleanSessions(confirm: (count: number) => Promise<boolean>, home = harnessDirectory()): Promise<number> {
+  const directory = await sessionRoot(home);
+  const ids = (await readdir(directory)).filter(id => uuid.safeParse(id).success);
+  if (!ids.length || !await confirm(ids.length)) return 0;
+  for (const id of ids) await rm(join(directory, id), { recursive: true });
+  return ids.length;
 }

@@ -44,17 +44,22 @@ Edit `$HOME/.harness/.env` for global defaults. Explicit environment variables t
 
 ## Sessions and keyboard picker
 
-Every interactive run creates a UUID session in `$HOME/.harness/sessions/<uuid>/context.json`. The file contains the full conversation, tool calls/results, originating directory, model name and timestamps. Checkpoints are saved around model/tool rounds and when a turn finishes or pauses. Session data is plaintext and can contain sensitive tool output; it receives the same private permissions and protected-read checks as other sensitive state. Phase workers keep their fresh histories; the lead session retains their returned notes.
+Every interactive run allocates a UUID in memory. Once the first nonblank question is submitted, it saves the session in `$HOME/.harness/sessions/<uuid>/context.json`. The file contains the full conversation, tool calls/results, originating directory, model name, timestamps and an optional short title. Exiting without submitting a question leaves no saved session. After the first successful Q&A, a local, sanitized excerpt of the first question becomes the permanent title (up to 64 graphemes); it requires no extra model call. Checkpoints are saved around model/tool rounds and when a turn finishes or pauses. Session data is plaintext and can contain sensitive tool output; it receives the same private permissions and protected-read checks as other sensitive state. Phase workers keep their fresh histories; the lead session retains their returned notes.
 
 ```sh
 lolo-agent-harness --help
 lolo-agent-harness --list
+lolo-agent-harness --clean
 lolo-agent-harness -s <uuid>
 ```
 
-Help and session listing work without Ollama. Resuming loads the complete saved conversation while using the current `MODEL` and working directory. The CLI warns when the originating directory differs. Approval grants do not survive a process restart. Interrupted calls without saved results are marked as having an unknown outcome; they are never automatically replayed. Inspect their effects before retrying. Use one process per session; simultaneous editing of the same session is unsupported.
+Help, session listing and cleanup work without Ollama. `--clean` deletes saved sessions only after typing `DELETE` at an interactive confirmation, even with guard rails off; it preserves configuration and tokens. Session rows use the local activity date: `16.04.2027 - Short title (uuid) model folder`. Legacy sessions without a title show `Untitled session`. Resuming loads the complete saved conversation while using the current `MODEL` and working directory. The CLI warns when the originating directory differs. Approval grants do not survive a process restart. Interrupted calls without saved results are marked as having an unknown outcome; they are never automatically replayed. Inspect their effects before retrying. Use one process per session; simultaneous editing of the same session is unsupported.
+
+At the idle prompt, **Shift+Enter** inserts a plain newline without a continuation prefix; ordinary **Enter** submits all lines as one question. The `@earendil-works/pi-tui` input adapter negotiates Kitty or iTerm2/xterm modifyOtherKeys reporting and parses complete packets, including fragmented sequences. LF, Escape+Enter and enhanced Shift+Enter sequences are accepted. If your terminal sends the same CR for both keys, configure its Shift+Enter binding to send LF or `Esc [13;2u`; the application cannot distinguish identical bytes. Restart an already running harness to load updated key handling.
 
 At the idle prompt, press **Option+L** (Meta+L, or macOS's composed `¬`) to open a centered, boxed list. Use **Up/Down** to scroll, **Enter** to resume, and **Escape** to cancel. Selection uses an alternate screen and restores the prompt on exit; resizing redraws it. The shortcut is inactive during tool execution and approval prompts. Configure your terminal to send Meta+L if it reserves Option+L for another action.
+
+During each model request, a TTY-only `thinking.` / `thinking..` / `thinking...` indicator rotates until the first streamed text, thinking or tool-input token. It clears on completion, failure and retries; redirected output stays free of animation. Responses are still assembled completely before rendering Markdown or executing tools.
 
 `npm run test:integration` runs offline CLI tests against a deterministic loopback model fixture: off/simple/strict warnings, protected direct/symlink reads, mandatory delete confirmation, ANSI filtering, global startup, UUID persistence/resume, and keyboard session switching. Fixtures exercise the SDK and readline CLI with terminal-like child streams; they require no cloud account or real credentials.
 

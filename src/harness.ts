@@ -10,7 +10,7 @@ import { ContextPausedError } from './features/context/pause.ts';
 import { budget, BudgetPausedError, type TaskBudget } from './features/guard-rails/budget.ts';
 
 type Request = ModelRequest;
-export type CreateMessage = (request: Request) => Promise<Anthropic.Message>;
+export type CreateMessage = (request: Request, onFirstToken?: () => void) => Promise<Anthropic.Message>;
 
 export class AgentHarness {
   readonly messages: Anthropic.MessageParam[] = [];
@@ -57,7 +57,19 @@ export class AgentHarness {
       if (parentReason) throw parentBudget!.pause(parentReason);
       taskBudget.beforeModelCall();
       parentBudget?.beforeModelCall();
-      const response = await this.options.createMessage({ ...request, max_tokens: Math.min(request.max_tokens, taskBudget.remainingTokens, parentBudget?.remainingTokens ?? Infinity) });
+      let first = true;
+      const onFirstToken = () => {
+        if (!first) return;
+        first = false;
+        for (const feature of this.options.features ?? []) feature.onModelFirstToken?.();
+      };
+      let response: Anthropic.Message;
+      try {
+        for (const feature of this.options.features ?? []) await feature.onModelStart?.();
+        response = await this.options.createMessage({ ...request, max_tokens: Math.min(request.max_tokens, taskBudget.remainingTokens, parentBudget?.remainingTokens ?? Infinity) }, onFirstToken);
+      } finally {
+        for (const feature of this.options.features ?? []) await feature.onModelEnd?.();
+      }
       taskBudget.recordUsage(response.usage);
       parentBudget?.recordUsage(response.usage);
       if (response.usage) {

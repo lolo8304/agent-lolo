@@ -130,3 +130,22 @@ test('resumed lead checkpoints full history while phase workers keep isolated co
   assert.deepEqual(snapshots.at(-1), agent.messages);
   assert.ok(snapshots.every(history => history[0].content === 'prior question'));
 });
+
+test('model lifecycle reports the first token once and always finishes after errors', async () => {
+  const events: string[] = [];
+  let fail = false;
+  const agent = new Agent({ model: 'test', tools: [], contextStrategy: 'none', features: [{ name: 'lifecycle',
+    onModelStart() { events.push('start'); },
+    onModelFirstToken() { events.push('first'); },
+    onModelEnd() { events.push('end'); },
+  }], createMessage: async (_request, firstToken) => {
+    if (fail) throw new Error('fixture failure');
+    firstToken?.(); firstToken?.();
+    return response([{ type: 'text', text: 'done' }]);
+  } });
+  await agent.runAgent('hello');
+  assert.deepEqual(events, ['start', 'first', 'end']);
+  fail = true;
+  await assert.rejects(agent.runAgent('fail'), /fixture failure/);
+  assert.deepEqual(events, ['start', 'first', 'end', 'start', 'end']);
+});

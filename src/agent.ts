@@ -49,10 +49,14 @@ export class Agent {
         timeout: 120_000,
       });
       let ready: Promise<void> | undefined;
-      return async (request: Parameters<CreateMessage>[0]) => {
+      return async (request: Parameters<CreateMessage>[0], onFirstToken?: () => void) => {
         try { await (ready ??= verifyOllama(baseURL, this.model)); }
         catch (error) { ready = undefined; throw error; }
-        return client.messages.create(request);
+        const stream = client.messages.stream(request);
+        stream.once('text', () => onFirstToken?.());
+        stream.once('thinking', () => onFirstToken?.());
+        stream.once('inputJson', () => onFirstToken?.());
+        return stream.finalMessage();
       };
     })();
     const suppliedFeatures = options.features ?? [];

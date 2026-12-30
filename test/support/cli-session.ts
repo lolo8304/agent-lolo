@@ -44,6 +44,10 @@ export class CLISession {
     });
   }
 
+  async continuation(from: number): Promise<void> {
+    await this.waitFor(() => this.stdout.slice(from).includes('\u001b[?2004h') ? true : undefined);
+  }
+
   get text() { return stripVTControlCharacters(this.stdout).replaceAll('\r', ''); }
   get errors() { return stripVTControlCharacters(this.stderr).replaceAll('\r', ''); }
 
@@ -51,7 +55,7 @@ export class CLISession {
 
   send(line: string) {
     if (this.code !== undefined) throw new Error('Cannot send input after the CLI exits');
-    this.child.stdin.write(`${line}\n`);
+    this.child.stdin.write(`${line}\r`);
   }
 
   async nextPrompt(from: number): Promise<'user' | 'approval' | 'deletion'> {
@@ -62,6 +66,8 @@ export class CLISession {
       if (text.includes('you> ')) return 'user';
     });
   }
+
+  async waitForExit(): Promise<number | null> { return this.closed; }
 
   async exit(): Promise<number | null> {
     this.send('/exit');

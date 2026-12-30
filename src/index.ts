@@ -1,7 +1,9 @@
+import { createThinkingFeature } from './features/thinking/index.ts';
+import { formatSession } from './features/sessions/presentation.ts';
 import type Anthropic from '@anthropic-ai/sdk';
 import { sessionPrompt, pickSession } from './features/sessions/picker.ts';
 import { cliOptions, HELP } from './features/sessions/cli.ts';
-import { Session, listSessions, recoverHistory } from './features/sessions/index.ts';
+import { Session, listSessions, recoverHistory, cleanSessions } from './features/sessions/index.ts';
 import { join } from 'node:path';
 import { initializeHome } from './features/home/index.ts';
 import { createInterface } from 'node:readline/promises';
@@ -27,9 +29,19 @@ const GUARD_RAILS = parseGuardRailsMode(process.env.GUARD_RAILS);
 const MODEL = process.env.MODEL ?? 'qwen3.5:4b';
 const consoleFeature = createConsoleFeature({ verbose: Number(process.env.VERBOSE ?? 0) });
 if (home.created) consoleFeature.write(`Created harness directory: ${home.directory}`);
+if (options.clean) {
+  const count = await cleanSessions(async count => {
+    if (!stdin.isTTY) { consoleFeature.error('Session deletion requires an interactive confirmation.'); return false; }
+    const confirmation = createInterface({ input: stdin, output: stdout });
+    try { return (await confirmation.question(`Delete all ${count} saved sessions? Type DELETE to confirm (anything else cancels): `)).trim() === 'DELETE'; }
+    finally { confirmation.close(); }
+  });
+  consoleFeature.write(count ? `Deleted ${count} sessions.` : 'No sessions deleted.');
+  process.exit(0);
+}
 if (options.list) {
   const sessions = await listSessions();
-  consoleFeature.write(sessions.length ? sessions.map(session => `${session.id}  ${session.updatedAt}  ${session.model}  ${session.cwd}`).join('\n\n') : 'No saved sessions.');
+  consoleFeature.write(sessions.length ? sessions.map(session => `- ${formatSession(session)}`).join('\n\n') : 'No saved sessions.');
   process.exit(0);
 }
 if (GUARD_RAILS === 'off') consoleFeature.warning(GUARD_RAILS_OFF_WARNING);
@@ -70,10 +82,10 @@ const makeAgent = (initialMessages: readonly Anthropic.MessageParam[]) => new Ag
     strategy: parseContextStrategy(process.env.CONTEXT_STRATEGY),
     compactAt: Number(process.env.COMPACT_AT ?? 90_000),
     maxResult: Number(process.env.MAX_RESULT ?? 12_000),
-  }), guardRails, consoleFeature],
+  }), guardRails, consoleFeature, createThinkingFeature()],
 });
 let agent = makeAgent(initialMessages);
-consoleFeature.write(`Local agent: ${MODEL}. Type /exit to quit. Option+L: sessions.`);
+consoleFeature.write(`Local agent: ${MODEL}. Type /exit to quit. Shift+Enter: newline. Option+L: sessions.`);
 try {
   while (true) {
     let ask: string;
@@ -98,6 +110,7 @@ try {
     if (!ask) continue;
     try {
       await agent.runAgent(ask);
+      await session.completeTurn(agent.messages);
     } catch (error) {
       consoleFeature.error(error instanceof Error ? error.message : String(error));
     }

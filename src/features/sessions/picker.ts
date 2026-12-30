@@ -1,3 +1,6 @@
+import { promptKeyboard } from '../terminal-input/index.ts';
+import stringWidth from 'string-width';
+import { formatSession } from './presentation.ts';
 import ansiEscapes from 'ansi-escapes';
 import { Chalk } from 'chalk';
 import type { Key } from 'node:readline';
@@ -8,13 +11,22 @@ import type { SessionRecord } from './index.ts';
 
 type Metadata = Omit<SessionRecord, 'messages'>;
 
-/** User text is plain ASCII in this fixed-cell layout, never terminal instructions. */
+/** Count display cells while preserving Unicode titles and rejecting terminal controls. */
 function cells(value: string, width: number): string {
-  return sanitizeTerminalText(value).replace(/[^\x20-\x7e]/g, '?').slice(0, width).padEnd(width);
+  const text = sanitizeTerminalText(value).replace(/\s+/gu, ' ');
+  let result = '';
+  let used = 0;
+  for (const { segment } of new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text)) {
+    const size = stringWidth(segment);
+    if (used + size > width) break;
+    result += segment;
+    used += size;
+  }
+  return result + ' '.repeat(width - used);
 }
 
 export function pickerFrame(sessions: readonly Metadata[], selected: number, columns: number, rows: number, color = false): string {
-  const width = Math.max(8, Math.min(106, columns - 2));
+  const width = Math.max(8, Math.min(160, columns - 2));
   const visible = Math.max(1, Math.min(12, rows - 7));
   const start = Math.max(0, Math.min(selected - Math.floor(visible / 2), sessions.length - visible));
   const style = new Chalk({ level: color ? 1 : 0 });
@@ -26,7 +38,7 @@ export function pickerFrame(sessions: readonly Metadata[], selected: number, col
   const displayed = sessions.slice(start, start + visible);
   for (const [offset, session] of displayed.entries()) {
     const active = start + offset === selected;
-    const line = `│${cells(`${active ? '> ' : '  '}${session.id}  ${session.updatedAt.slice(0, 16)}  ${session.cwd}`, width - 2)}│`;
+    const line = `│${cells(`${active ? '> ' : '  '}${formatSession(session)}`, width - 2)}│`;
     lines.push(active ? style.inverse(line) : line);
   }
   if (!displayed.length) lines.push(`│${cells(' No saved sessions', width - 2)}│`);
@@ -75,19 +87,41 @@ export async function pickSession(sessions: readonly Metadata[], input: ReadStre
   }
 }
 
-/** The hotkey is active only at the idle user prompt, never during approvals. */
+/** Prompt-only bindings never intercept tool approvals or an executing turn. */
 export async function sessionPrompt(terminal: Interface, input: ReadStream, choose: () => Promise<string | undefined>): Promise<{ line?: string; session?: string }> {
   if (!input.isTTY) return { line: await terminal.question('\nyou> ') };
-  const controller = new AbortController();
-  const hotkey = (text: string, key: Key) => {
-    // macOS may send Option+L as the composed character ¬, or as Meta+L.
-    if ((key?.meta && key.name === 'l') || text === '¬') controller.abort();
-  };
-  input.prependListener('keypress', hotkey);
-  try { return { line: await terminal.question('\nyou> ', { signal: controller.signal }) }; }
-  catch (error) {
-    if (!controller.signal.aborted) throw error;
-  } finally { input.removeListener('keypress', hotkey); }
-  terminal.write(null, { ctrl: true, name: 'u' });
-  return { session: await choose() };
+  const lines: string[] = [];
+  while (true) {
+    const controller = new AbortController();
+    let action: 'picker' | 'newline' | undefined;
+    let pending = '';
+    const cleanup = promptKeyboard(input, (_data, keyAction) => {
+      if (keyAction === 'newline') {
+        action = 'newline';
+        pending = terminal.line;
+        controller.abort();
+        return true;
+      }
+      if (keyAction === 'picker') {
+        action = 'picker';
+        controller.abort();
+        return true;
+      }
+      return false;
+    });
+    try {
+      const line = await terminal.question(lines.length ? '' : '\nyou> ', { signal: controller.signal });
+      return { line: [...lines, line].join('\n') };
+    } catch (error) {
+      if (!controller.signal.aborted) throw error;
+    } finally {
+      cleanup();
+    }
+    const previousPrompt = terminal.getPrompt();
+    terminal.setPrompt('');
+    terminal.write(null, { ctrl: true, name: 'u' });
+    terminal.setPrompt(previousPrompt);
+    if (action === 'newline') { lines.push(pending); continue; }
+    return { session: await choose() };
+  }
 }

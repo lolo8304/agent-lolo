@@ -1,3 +1,4 @@
+import { streamResponse } from './support/stream-response.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -16,7 +17,7 @@ test('CLI sends a prompt to the configured endpoint and exits', { timeout: 10000
     }
     request.resume();
     response.setHeader('content-type', 'application/json');
-    response.end(JSON.stringify({ id: 'msg_test', type: 'message', role: 'assistant', model: 'test', content: [{ type: 'text', text: 'CLI works' }], stop_reason: 'end_turn', stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } }));
+    streamResponse(response, { id: 'msg_test', model: 'test', content: [{ type: 'text', text: 'CLI works' }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } });
   });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   const address = server.address();
