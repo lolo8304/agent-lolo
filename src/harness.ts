@@ -40,8 +40,8 @@ export class AgentHarness {
     this.toolFactory = new ToolFactory(options.tools);
     budget(options); // Validate task limits before accepting a prompt.
     const rounds = options.maxToolRounds ?? 10;
-    if (!Number.isInteger(rounds) || rounds < 1) {
-      throw new Error('maxToolRounds must be a positive integer');
+    if (!Number.isSafeInteger(rounds) || rounds < 1) {
+      throw new Error('maxToolRounds must be a positive safe integer');
     }
     const names = options.tools.map(tool => tool.definition.name);
     if (new Set(names).size !== names.length) throw new Error('Duplicate tool names');
@@ -94,8 +94,6 @@ export class AgentHarness {
           ...CONTEXT,
           system: this.options.system ?? CONTEXT.system,
           messages: this.messages,
-          // After the budget, allow a final answer using results already obtained.
-          ...(round >= maxRounds ? { tool_choice: { type: 'none' as const } } : {}),
         };
         for (const feature of this.options.features ?? []) {
           request = await feature.beforeModelRequest?.(request, callModel) ?? request;
@@ -127,7 +125,7 @@ export class AgentHarness {
           tools: this.toolFactory,
           signal: this.options.signal,
           features: this.options.features,
-          executionAllowed: !pauseReason && round < maxRounds,
+          executionAllowed: !pauseReason,
           blockedReason: pauseReason,
           context: { budget: parentBudget ?? taskBudget },
         });
@@ -137,7 +135,7 @@ export class AgentHarness {
         if (contextFull) throw new ContextPausedError();
         const afterToolsReason = parentBudget?.pauseReason() ?? taskBudget.pauseReason() ?? pauseReason;
         if (afterToolsReason) throw (parentBudget ?? taskBudget).pause(afterToolsReason);
-        if (round >= maxRounds) throw new Error('Model continued tool use after the tool round limit');
+        if (round + 1 >= maxRounds) throw taskBudget.pause(`tool round limit reached (${maxRounds})`);
       }
     } catch (error) {
       // Ordinary failed turns roll back; cancellation preserves checkpoints for recovery.

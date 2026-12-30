@@ -11,7 +11,7 @@ function response(content: unknown[], stop_reason = 'end_turn'): Anthropic.Messa
 test('agent composes model, tools, features, and persistent history', async () => {
   const text: string[] = [];
   let count = 0;
-  const agent = new Agent({ model: 'test-model', maxTokens: 123, maxToolRounds: 1,
+  const agent = new Agent({ model: 'test-model', maxTokens: 123, maxToolRounds: 2,
     features: [{ name: 'capture', onText(value) { text.push(value); } }],
     createMessage: async request => {
       assert.equal(request.model, 'test-model');

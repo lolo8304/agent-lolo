@@ -146,6 +146,7 @@ const makeAgent = (initialMessages: readonly Anthropic.MessageParam[]) => new Ag
   phaseMaxSteps: Number(process.env.PHASE_MAX_STEPS ?? 12),
   phaseMaxTokens: Number(process.env.PHASE_MAX_TOKENS ?? 300_000),
   maxSteps: Number(process.env.MAX_STEPS ?? 25),
+  maxToolRounds: Number(process.env.MAX_TOOL_ROUNDS ?? 10),
   maxTaskTokens: Number(process.env.MAX_TOKENS ?? 300_000),
   features: [createContextFeature({
     strategy: parseContextStrategy(process.env.CONTEXT_STRATEGY),

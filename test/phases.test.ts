@@ -88,3 +88,25 @@ test('phase token budgets are charged to the lead, and invalid phase limits fail
   assert.equal(calls, 2);
   assert.equal((agent.messages[2].content as Anthropic.ToolResultBlockParam[])[0].is_error, true);
 });
+
+test('phase workers inherit the tool round limit and report a pause instead of a completion note', async () => {
+  let workerCalls = 0;
+  let leadCalls = 0;
+  const agent = new Agent({ model: 'test', phases: true, maxToolRounds: 1,
+    features: [createGuardRailsFeature({ mode: 'off', confirm: async () => true })],
+    createMessage: async request => {
+      if ((request.system as string).includes('You are doing one phase')) {
+        workerCalls++;
+        return response([{ type: 'tool_use', id: 'worker-calc', name: 'calculate', input: { operation: 'add', a: 1, b: 2 } }], 'tool_use');
+      }
+      leadCalls++;
+      return response([phaseCall('bounded', 'Calculate')], 'tool_use');
+    },
+  });
+  await assert.rejects(agent.runAgent('Use a phase'), /Agent paused: tool round limit reached \(1\)/);
+  assert.equal(workerCalls, 1);
+  assert.equal(leadCalls, 1);
+  const results = agent.messages[2].content as Anthropic.ToolResultBlockParam[];
+  assert.equal(results[0].is_error, true);
+  assert.match(results[0].content as string, /Agent paused: tool round limit/);
+});

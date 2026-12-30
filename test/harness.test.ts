@@ -38,16 +38,35 @@ test('groups all results, preserves assistant blocks, and retains conversation',
   assert.equal(harness.messages.length, 6);
 });
 
-test('bounds repeated tool requests and rolls back failed history', async () => {
+test('tool round limit pauses after a complete batch, checkpoints history, and resets on continuation', async () => {
+  const { BudgetPausedError } = await import('../src/features/guard-rails/budget.ts');
   let count = 0;
-  const harness = new AgentHarness({ model: 'test', tools, maxToolRounds: 1, createMessage: async request => {
-    count++;
-    if (count === 2) assert.deepEqual(request.tool_choice, { type: 'none' });
-    return response([call(String(count))], 'tool_use');
-  } });
-  await assert.rejects(harness.run('loop'), /limit/);
-  assert.equal(count, 2);
-  assert.deepEqual(harness.messages, []);
+  let starts = 0;
+  const snapshots: Anthropic.MessageParam[][] = [];
+  const content = [{ type: 'text', text: 'Working' }, call('first'), call('second')];
+  const harness = new AgentHarness({ model: 'test', tools, maxToolRounds: 1,
+    initialMessages: [{ role: 'user', content: 'earlier' }, { role: 'assistant', content: 'earlier answer' }],
+    onHistoryChange: async messages => { snapshots.push(structuredClone([...messages])); },
+    features: [{ name: 'observe', onToolStart() { starts++; } }],
+    createMessage: async request => {
+      count++;
+      assert.equal(request.tool_choice, undefined);
+      return response(content, 'tool_use');
+    },
+  });
+  for (const prompt of ['loop', 'continue']) {
+    await assert.rejects(harness.run(prompt), error => error instanceof BudgetPausedError && /tool round limit reached \(1\)/.test(error.message));
+  }
+  assert.equal(count, 2, 'no extra final-answer request after either limit');
+  assert.equal(starts, 4, 'each new prompt gets a fresh round limit');
+  assert.equal(harness.messages.length, 8);
+  assert.equal(harness.messages[0].content, 'earlier');
+  assert.deepEqual(harness.messages[3], { role: 'assistant', content });
+  const results = harness.messages[4].content as Anthropic.ToolResultBlockParam[];
+  assert.deepEqual(results.map(result => [result.tool_use_id, result.is_error, result.content]), [
+    ['first', undefined, '{"result":5}'], ['second', undefined, '{"result":5}'],
+  ]);
+  assert.deepEqual(snapshots.at(-1), harness.messages);
 });
 
 test('API failures and token truncation do not poison history', async () => {
@@ -59,8 +78,8 @@ test('API failures and token truncation do not poison history', async () => {
 });
 
 test('validates round budgets and rejects overlapping turns', async () => {
-  for (const maxToolRounds of [0, -1, 1.5]) {
-    assert.throws(() => new AgentHarness({ model: 'test', tools, maxToolRounds, createMessage: async () => response([]) }), /positive integer/);
+  for (const maxToolRounds of [0, -1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.throws(() => new AgentHarness({ model: 'test', tools, maxToolRounds, createMessage: async () => response([]) }), /positive safe integer/);
   }
   let finish!: (message: Anthropic.Message) => void;
   const agent = new AgentHarness({ model: 'test', tools, createMessage: () => new Promise(resolve => { finish = resolve; }) });
@@ -83,11 +102,11 @@ test('emits text and preserves earlier turns after malformed tool response', asy
   assert.equal(agent.messages.length, 2);
 });
 
-test('allows a final answer after tool budget is exhausted', async () => {
+test('allows a final answer before the tool round limit', async () => {
   let count = 0;
-  const agent = new AgentHarness({ model: 'test', tools, maxToolRounds: 1, createMessage: async request => {
+  const agent = new AgentHarness({ model: 'test', tools, maxToolRounds: 2, createMessage: async request => {
+    assert.equal(request.tool_choice, undefined);
     if (++count === 1) return response([call('first')], 'tool_use');
-    assert.deepEqual(request.tool_choice, { type: 'none' });
     return response([{ type: 'text', text: '5' }]);
   } });
   await agent.run('calculate');

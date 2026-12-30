@@ -1,3 +1,4 @@
+import type Anthropic from '@anthropic-ai/sdk';
 import { createServer } from 'node:http';
 import { Session } from '../src/features/sessions/index.ts';
 import { test } from 'node:test';
@@ -1067,3 +1068,50 @@ test('background preload failure stops clearly without sending a question or sav
     assert.equal(fixture.requests.length, 0);
   } finally { await session.dispose(); await fixture.close(); await rm(root, { recursive: true, force: true }); }
 });
+
+for (const limit of [1, 2]) {
+  test(`project MAX_TOOL_ROUNDS=${limit} controls pauses and retains saved conversation`, { timeout: 15000 }, async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'harness-round-limit-')));
+    const home = join(root, 'state');
+    await mkdir(join(root, '.harness'));
+    await writeFile(join(root, '.harness', '.env'), `MAX_TOOL_ROUNDS=${limit}\n`);
+    await writeFile(join(root, 'normal.txt'), 'retained tool output');
+    const fixture = await modelServer({ hello: {}, read: { tool: 'read_file', path: 'normal.txt' }, continue: {} });
+    const env: NodeJS.ProcessEnv = { ...process.env, HARNESS_HOME: home, MODEL, OLLAMA_BASE_URL: fixture.url,
+      GUARD_RAILS: 'simple', PHASES: '0', CONTEXT_STRATEGY: 'none', VERBOSE: '0', MAX_STEPS: '25', MAX_TOKENS: '300000' };
+    delete env.MAX_TOOL_ROUNDS;
+    const session = new CLISession(root, env);
+    try {
+      assert.equal(await session.nextPrompt(0), 'user');
+      let start = session.text.length;
+      session.send('hello');
+      assert.equal(await session.nextPrompt(start), 'user');
+      start = session.text.length;
+      session.send('read');
+      assert.equal(await session.nextPrompt(start), 'user');
+      if (limit === 1) {
+        await session.waitFor(() => session.errors.includes('Agent paused: tool round limit reached (1)') ? true : undefined);
+        assert.equal(fixture.requests.length, 2);
+        assert.doesNotMatch(session.text.slice(start), /MODEL_ACK:read/);
+        const saved = await Session.open({ id: await savedSessionId(home), model: MODEL, home });
+        assert.equal(saved.data.messages.length, 5);
+        const results = saved.data.messages[4].content as Anthropic.ToolResultBlockParam[];
+        assert.equal(JSON.parse(results[0].content as string).content, 'retained tool output');
+      } else {
+        assert.match(session.text.slice(start), /MODEL_ACK:read/);
+        assert.doesNotMatch(session.errors, /tool round limit/);
+      }
+      start = session.text.length;
+      session.send('continue');
+      assert.equal(await session.nextPrompt(start), 'user');
+      assert.match(session.text.slice(start), /MODEL_ACK:continue/);
+      assert.match(JSON.stringify(fixture.requests.at(-1)?.messages), /retained tool output/);
+      assert.equal(await session.exit(), 0);
+      assert.deepEqual(fixture.errors, []);
+    } finally {
+      await session.dispose();
+      await fixture.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+}

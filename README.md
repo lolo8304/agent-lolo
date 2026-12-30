@@ -43,6 +43,8 @@ Configuration and saved sessions live in `$HOME/.harness` (override with `HARNES
 
 Deletion operations and recognized shell deletion commands always require fresh confirmation, including in off mode. These controls are application checks, not an OS sandbox. Tools run with your account's permissions, and saved sessions can contain sensitive output.
 
+Set `MAX_TOOL_ROUNDS=10` in your `.env` to cap tool batches per question. Reaching the limit pauses with conversation and tool results preserved; send a new prompt to continue.
+
 ## Development and documentation
 
 ```sh

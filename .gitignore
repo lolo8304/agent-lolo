@@ -7,4 +7,3 @@ node_modules/
 
 .harness/tokens/
 /.update.message.md
-/bin/**

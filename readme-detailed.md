@@ -115,7 +115,7 @@ Streaming is disabled by default. Start with `agent-lolo --streaming` or `npm ru
 
 Add tools by default-exporting `defineTool({ name, description, schema, run, permission })` from a new `src/tools/*.command.ts` file. The factory discovers the command at startup; no manual registration is needed. The schema supplies both the model's JSON input schema and runtime validation. Handlers may return a string or JSON-serializable data. Unknown tools, invalid input, execution errors, and serialization errors become `tool_result` blocks with `is_error: true`.
 
-The harness stores each assistant response, executes every requested tool sequentially, and appends **one user message containing all tool results** with matching `tool_use_id` values. After ten tool rounds, it requests a final response with tools disabled. Failed turns are removed from conversation history; tool side effects are not undone. Requests time out after two minutes. Generic requests are not retried; the harness can regenerate responses rejected by Ollama for malformed tool-call XML.
+The harness stores each assistant response, executes every requested tool sequentially, and appends **one user message containing all tool results** with matching `tool_use_id` values. After `MAX_TOOL_ROUNDS` tool batches (default 10), it pauses with the complete conversation and tool results retained, without an extra model request. A new prompt continues with a fresh round limit. Ordinary failed turns are removed from conversation history; tool side effects are not undone. Requests time out after two minutes. Generic requests are not retried; the harness can regenerate responses rejected by Ollama for malformed tool-call XML.
 
 ```sh
 npm run check
@@ -199,10 +199,11 @@ Task guard rails also bound model work:
 
 ```dotenv
 MAX_STEPS=25
+MAX_TOOL_ROUNDS=10
 MAX_TOKENS=300000
 ```
 
-These limits apply to each user prompt across all model/tool rounds. `MAX_TOKENS` counts reported input plus output (including cached input), while the programmatic `maxTokens` option limits output per response. On reaching a cap, the agent pauses, preserves history, and blocks pending tools. Send a new prompt to continue with a fresh budget. Token checks happen after responses, so a single response can cross the threshold; further work is stopped. Budgets apply in every approval mode. Programmatic options are `maxSteps` and `maxTaskTokens`.
+These limits apply to each user prompt across all model/tool rounds. `MAX_TOKENS` counts reported input plus output (including cached input), while the programmatic `maxTokens` option limits output per response. On reaching a cap, the agent pauses, preserves history, and blocks pending tools. Send a new prompt to continue with a fresh budget. Token checks happen after responses, so a single response can cross the threshold; further work is stopped. Budgets apply in every approval mode. Programmatic options are `maxSteps`, `maxToolRounds`, and `maxTaskTokens`. `MAX_TOOL_ROUNDS` must be a positive safe integer. One round is a model response containing tool calls; all calls in that batch run sequentially before counting the round. The harness pauses immediately after the last permitted batch and checkpoints its results. This limit is independent of model-step and token budgets, which can stop work sooner. Phase workers inherit the round limit with a fresh counter per phase; their model calls still consume the shared root budget. Paused history remains in memory; disk checkpoints follow the usual rule that new sessions are not saved until the first successful Q&A.
 
 
 Tool approval choices:
