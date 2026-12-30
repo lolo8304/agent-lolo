@@ -1,0 +1,61 @@
+# Skills and harness extension guide
+
+This file documents engineering workflows and product capabilities. It does not automatically load or execute skill files or grant tools additional permissions. Contributor instructions live in [AGENTS.md](AGENTS.md); implementation architecture lives in [agent.md](agent.md).
+
+## Development skills
+
+Use the environment's skill catalog to locate actual `SKILL.md` files rather than assuming machine-specific paths exist.
+
+| Work | Relevant skill when installed | Expected outcome |
+| --- | --- | --- |
+| Security review or hardening requested by the user | `security-best-practices` | Prioritized report, focused authorized fixes, regression tests, explicit residual risks |
+| Reproducing a bug | `superpowers:systematic-debugging` | Evidence of the failing layer and a reproducible regression |
+| Implementing a bug fix | `superpowers:test-driven-development` | Failing regression before the fix and passing verification afterward |
+| Declaring work complete | `superpowers:verification-before-completion` | Fresh command output supporting completion claims |
+| Installing a missing skill | `skill-installer` | A trusted, explicitly selected skill installed using its documented workflow |
+
+The security skill supports JavaScript/TypeScript, but its current reference set is primarily web-framework guidance. This repository is a Node CLI rather than an Express/Next.js service. Apply relevant Node, subprocess, filesystem, credential and terminal-output practices; do not impose unrelated browser-cookie or HTTP-server requirements. User-requested modes such as unrestricted file reads in off mode must be documented as intentional overrides.
+
+## Product features
+
+| Capability | Code | Extension rule |
+| --- | --- | --- |
+| Console/Markdown | `src/features/console/` | Sanitize before parsing and at the final writer; preserve only supported styles |
+| Guard rails | `src/features/guard-rails/` | Use the common approval gate; retain mandatory one-time delete approval |
+| File access | `src/features/file-access/` | Check lexical, canonical and opened targets; prompt for protected access in guarded modes |
+| Context | `src/features/context/` | Support none/own/ollama, avoid unsupported provider claims, preserve raw history |
+| Phases | `src/features/phases/` | Fork context and console state; share session authorization and root budgets |
+| Authentication | `src/features/authentication/` | Browser/exec-plugin flows; private credential files; no tokens in agent-visible output |
+| Ollama preflight | `src/features/ollama/` | Fail clearly if local service/model is absent; never silently download or switch providers |
+| Model recovery | `src/features/model-recovery/` | Retry only recognized failed model responses, count attempts, never replay completed tools |
+| XML validation | `src/features/xml-validation/` | Optional, default false, lazy loading; outgoing XML checks cannot inspect Ollama's internal output |
+
+## Add a command
+
+1. Choose a domain under `src/tools/` and default-export a validated command from `<name>.command.ts`.
+2. Describe the operation and its boundaries. Use a strict Zod object and explicit read/write/delete/execute permission.
+3. Reuse shared process, authentication and file helpers. For remote work, select the right auth adapter; never accept a raw token from the model.
+4. Add mirrored tests under `test/tools/<domain>/`, with an injected executor where appropriate. Check literal arguments, no flag injection, side-effect classification, denied approvals, and error results.
+5. Update discovery expectations and user documentation. New commands are discovered recursively at startup. Do not automatically broaden an existing user-customized allow list.
+
+Runtime-bound operations such as `run_phase` use an explicit factory in their domain rather than a statically imported command with global session state.
+
+## Add a feature or a new harness
+
+Implement `HarnessFeature` hooks in a dedicated feature folder and plug them into Agent options. Stateful features implement `fork` for phases. Presentation hooks must not mutate the conversation or replace authorization decisions. Model requests made by a feature must use the supplied budgeted callback.
+
+A replacement harness must retain the behavior contract in AGENTS.md: full assistant blocks, grouped tool results, sequential authorization/execution, root and phase budgets, pause/history behavior, local model verification, source-level file checks, mandatory delete approvals and terminal sanitation. Add regression coverage for these contracts before switching the CLI over.
+
+## Verification commands
+
+```sh
+npm run check
+npm test
+npm run test:coverage
+```
+
+Use local fixtures for files, links, child processes and kubeconfig. Mock remote responses; test browser/plugin credential handling with dummy credentials. Live remote login or mutations require explicit task authorization. Report observed coverage and platform gaps rather than claiming that a path-rule test on macOS proves Linux/Windows kernel behavior.
+
+## Known boundaries
+
+Approval gates are application controls, not a filesystem/process sandbox. Arbitrary shell programs, Git hooks and configured login plugins execute with the user's privileges. Shell deletion detection is conservative pattern recognition, not proof that an arbitrary program cannot delete files. Off mode deliberately permits protected-file access; explicit sensitive-file approval can also expose secrets to the local model. Tokens are stored privately on disk as requested, not in an encrypted vault. Never weaken these disclosures when documenting new harnesses.

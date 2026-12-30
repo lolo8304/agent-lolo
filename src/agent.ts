@@ -1,0 +1,119 @@
+import Anthropic from '@anthropic-ai/sdk';
+import { verifyOllama } from './features/ollama/index.ts';
+import { createGuardRailsFeature, parseGuardRailsMode } from './features/guard-rails/index.ts';
+import { parseValidateXML } from './features/xml-validation/index.ts';
+import { AgentHarness, type CreateMessage } from './harness.ts';
+import type { HarnessFeature } from './features/feature.ts';
+import { CONTEXT, createContextFeature, parseContextStrategy, type ContextStrategy } from './features/context/index.ts';
+import { createRunPhaseTool } from './tools/orchestration/run-phase.ts';
+import { LEAD, PHASE, phaseFeatures } from './features/phases/index.ts';
+import type { TaskBudget } from './features/guard-rails/budget.ts';
+import { tools as defaultTools, type AgentTool } from './tools.ts';
+
+export interface AgentOptions {
+  model?: string;
+  system?: string;
+  validateXML?: boolean;
+  phases?: boolean;
+  maxPhases?: number;
+  phaseMaxSteps?: number;
+  phaseMaxTokens?: number;
+  baseURL?: string;
+  tools?: readonly AgentTool[];
+  features?: readonly HarnessFeature[];
+  maxTokens?: number;
+  maxToolRounds?: number;
+  maxSteps?: number;
+  maxTaskTokens?: number;
+  createMessage?: CreateMessage;
+  contextStrategy?: ContextStrategy;
+  compactAt?: number;
+  maxResult?: number;
+}
+
+/** An agent composes its model, tools, features, and conversation harness. */
+export class Agent {
+  readonly model: string;
+  private readonly harness: AgentHarness;
+
+  constructor(options: AgentOptions = {}) {
+    this.model = options.model ?? process.env.MODEL ?? 'qwen3.5:4b';
+    const createMessage = options.createMessage ?? (() => {
+      const baseURL = options.baseURL ?? process.env.OLLAMA_BASE_URL ?? 'http://localhost:11434';
+      const client = new Anthropic({
+        baseURL,
+        apiKey: 'ollama',
+        maxRetries: 0,
+        timeout: 120_000,
+      });
+      let ready: Promise<void> | undefined;
+      return async (request: Parameters<CreateMessage>[0]) => {
+        try { await (ready ??= verifyOllama(baseURL, this.model)); }
+        catch (error) { ready = undefined; throw error; }
+        return client.messages.create(request);
+      };
+    })();
+    const suppliedFeatures = options.features ?? [];
+    // A library caller without UI must fail closed for operations requiring consent.
+    const features = suppliedFeatures.some(feature => feature.authorizeTool) ? suppliedFeatures : [
+      ...suppliedFeatures,
+      createGuardRailsFeature({ mode: parseGuardRailsMode(process.env.GUARD_RAILS), confirm: async () => 'deny' }),
+    ];
+    const context = features.some(feature => feature.name.startsWith('context:')) ? [] : [createContextFeature({
+      strategy: parseContextStrategy(options.contextStrategy ?? process.env.CONTEXT_STRATEGY),
+      compactAt: options.compactAt ?? Number(process.env.COMPACT_AT ?? 90_000),
+      maxResult: options.maxResult ?? Number(process.env.MAX_RESULT ?? 12_000),
+    })];
+    const allFeatures = [...context, ...features];
+    const system = options.system ?? CONTEXT.system;
+    const tools = options.tools ?? defaultTools;
+    const phasesEnabled = options.phases ?? process.env.PHASES === '1';
+    const maxPhaseSteps = options.phaseMaxSteps ?? 12;
+    const maxPhaseTokens = options.phaseMaxTokens ?? 300_000;
+    if (!Number.isSafeInteger(maxPhaseSteps) || maxPhaseSteps < 1 || !Number.isSafeInteger(maxPhaseTokens) || maxPhaseTokens < 1) {
+      throw new Error('Phase step and token limits must be positive safe integers');
+    }
+    const phaseTool = phasesEnabled ? createRunPhaseTool({
+      maxPhases: options.maxPhases,
+      runPhase: async (name, brief, execution) => {
+        for (const feature of allFeatures) await feature.onPhaseStart?.(name);
+        const phase = new Agent({
+          ...options,
+          model: this.model,
+          system: `${system}\n${PHASE}`,
+          phases: false,
+          tools: tools.filter(tool => tool.definition.name !== 'run_phase'),
+          features: phaseFeatures(allFeatures, name),
+          maxSteps: maxPhaseSteps,
+          maxTaskTokens: maxPhaseTokens,
+          createMessage,
+        });
+        const response = await phase.runAgent(brief, execution.budget);
+        const note = response.content.filter(block => block.type === 'text').map(block => block.text).join('\n');
+        for (const feature of allFeatures) await feature.onPhaseEnd?.(name, note);
+        return note;
+      },
+    }) : undefined;
+    this.harness = new AgentHarness({
+      model: this.model,
+      validateXML: options.validateXML ?? parseValidateXML(process.env.VALIDATE_XML),
+      system: phasesEnabled ? `${system}\n${LEAD}` : system,
+      tools: phaseTool ? [...tools, phaseTool] : tools,
+      features: allFeatures,
+      maxTokens: options.maxTokens,
+      maxToolRounds: options.maxToolRounds,
+      maxSteps: options.maxSteps,
+      maxTaskTokens: options.maxTaskTokens,
+      createMessage,
+    });
+  }
+
+  get messages(): readonly Anthropic.MessageParam[] {
+    return this.harness.messages;
+  }
+
+  /** Run a complete model/tool cycle, retaining history for subsequent turns. */
+  runAgent(prompt: string, sharedBudget?: TaskBudget): Promise<Anthropic.Message> {
+    return this.harness.run(prompt, sharedBudget);
+  }
+}

@@ -1,0 +1,62 @@
+# Security best-practices review
+
+## Executive summary
+
+Reviewed the TypeScript/Node.js 26 CLI harness, model transport, tool registry, approvals, file access, remote authentication, subprocesses, Markdown output, phases and dependency configuration using the installed `security-best-practices` skill. Its reference collection has no specific Node CLI/Anthropic/Ollama guide; findings below are grounded in this implementation and regression tests rather than unrelated web-framework controls.
+
+Six concrete defects were reproduced and remediated. User-requested off mode remains unrestricted for protected-file access; mandatory deletion approval is the explicit exception. This application is an approval-based agent runtime, not an OS sandbox or encrypted credential vault.
+
+## High-priority findings — fixed
+
+### SEC-01: Ambient GitHub token could override browser-authenticated identity
+
+Impact: remote GitHub actions could run under an unintended account despite the configured isolated browser-login store.
+
+Evidence: the runner merged its inherited environment with an environment from which token keys had been omitted; omission did not remove the inherited keys. The regression observed `ambient-token-present` at the actual child process.
+
+Fix: replace the environment rather than merging the unsanitized original back in; preserve only explicit runner settings. Remove ambient GitHub token/debug overrides in the auth adapter. References: `src/tools/shared/cli.ts:22`, `src/features/authentication/github.ts:6`. Test: `test/tools/shared/cli.test.ts`, ambient-token case.
+
+### SEC-02: Credential cache/host-file links were followed before validation
+
+Impact: an attacker-controlled local credential-file alias could make authentication consume another file or cached identity before the link was rejected.
+
+Fix: validate the opened regular-file descriptor, ownership, inode/device and link count; use no-follow flags on Unix; set private permissions on the verified handle; validate GH credentials before invoking gh; read Kubernetes cache/spec files through the same private helper. References: `src/features/authentication/store.ts:20`, `src/features/authentication/github.ts:14`, `src/features/authentication/kubernetes.ts:39`. Tests: Kubernetes cache and GitHub hosts symlink cases.
+
+### SEC-03: Terminal injection through phase/tool labels and subprocess diagnostics
+
+Impact: untrusted model/tool text could issue screen, cursor or clipboard controls, conceal output, or spoof terminal presentation.
+
+Fix: plain sanitization before Markdown/label formatting, an allow-listed style-only output boundary, and stateful stream filtering for browser/plugin diagnostics. OSC/DCS/APC/string payloads are discarded; C0/C1, bidi and numeric-entity controls are handled; conceal/blink effects are rejected. Supported Chalk/renderer colors remain. References: `src/features/console/sanitize.ts:15`, `src/features/console/sanitize.ts:71`, `src/features/console/index.ts:23`, `src/tools/shared/process.ts:1`. Tests include adversarial payloads and every split point of a clipboard/cursor sequence.
+
+### SEC-04: Programmatic Agent omitted authorization by default
+
+Impact: a library caller using `new Agent(...)` without an explicit authorization feature could execute a write without a confirmation decision.
+
+Fix: install the current guard-rail mode with a deny-on-confirm callback when the caller supplies no authorization feature. Explicit off mode and explicitly supplied authorization remain supported. Reference: `src/agent.ts:56`. Regression verifies that an unconfirmed write handler never runs.
+
+## Medium-priority findings — fixed
+
+### SEC-05: Session-log reset followed symlinks
+
+A pre-existing manual-tools symlink could cause startup to truncate an unrelated file. Reset now writes atomically to a private temporary file and rejects non-regular/link targets; append opens no-follow and verifies the descriptor. References: `src/features/guard-rails/tool-policy.ts:35`, `src/features/authentication/store.ts:47`. Regression confirms that the link target remains unchanged.
+
+### SEC-06: A child ignoring SIGTERM could outlive its declared timeout indefinitely
+
+The process runner set an error but waited for child close after sending a catchable termination signal. The regression reproduced a delayed result past the declared deadline. The runner now force-terminates the direct child and rejects on timeout/output-limit breach. Reference: `src/tools/shared/process.ts:31`. This does not claim cross-platform process-tree sandboxing.
+
+## Intentional overrides and residual risks
+
+1. **Off mode and explicit sensitive-file approvals expose file content by design.** This follows the user's explicit instructions, including protected credentials. The startup banner makes the consequence visible. An ordinary read-tool session grant does not silently authorize protected reads; protected approval is separate.
+2. **Arbitrary execution is not sandboxed.** Structured deletion and recognized shell deletion patterns require a fresh one-time approval. A custom executable, obfuscated shell code, Git hook, or configured login plugin can still perform operations the application cannot infer. Universal deletion interception requires an OS-enforced sandbox, not regex recognition. Do not describe current checks as that guarantee.
+3. **Credential storage is plaintext.** Unix directories/files use 0700/0600. Windows ACLs are inherited; encryption and native ACL validation are not implemented. Existing provider plugins may keep refresh tokens in their own caches. No real credentials are included in tests or this report.
+4. **This is trusted local code/configuration.** Tool modules, executable PATH, kubeconfig exec programs and repository hooks are executable inputs. Running an untrusted checkout or approving its commands is outside the approval system's isolation guarantees.
+5. **Filesystem/process isolation is platform-dependent.** Linux checks actual opened descriptors and hard links; Windows/macOS path rules and local symlink cases are covered with synthetic tests. Native Windows ACL/junction races and hostile concurrent same-user filesystem mutations require platform-specific testing and stronger OS isolation.
+6. **Token accounting is response-based.** A response may cross the configured budget, and failed server generations may not report usage. Retry counts are bounded and attempts consume model steps. No unreported tokens or cache savings are fabricated.
+
+## Verification
+
+Regression tests exercise real child-process environment inheritance, credential and policy links, terminal escape payloads and chunk boundaries, default write denial, timeout behavior, guard modes, protected symlinks, mandatory deletes, model recovery, phase budgets, and local model preflight. Normal CI uses mock remote providers/plugins and synthetic credentials; it does not sign in to a real account or mutate a real cluster.
+
+Run `npm run check`, `npm run test:coverage`, and `npm audit --omit=dev`. The production dependency audit reported zero known vulnerabilities during this review. This is not a guarantee against undisclosed dependency or provider vulnerabilities.
+
+Final verification: TypeScript checking passed; all 146 tests passed. Source coverage was 98.57% lines, 94.25% branches, and 98.12% functions. Secret-file exclusion checks confirmed that `.env`, authentication tokens, and session approval logs are ignored by Git.

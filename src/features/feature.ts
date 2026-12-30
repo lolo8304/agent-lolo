@@ -1,0 +1,28 @@
+import type Anthropic from '@anthropic-ai/sdk';
+import type { FileAccessRequest } from './file-access/index.ts';
+import type { ToolCommand } from '../tools/command.ts';
+
+export type ModelRequest = Anthropic.MessageCreateParamsNonStreaming & {
+  /** Ollama sampling control, absent from the installed SDK request interface. */
+  temperature?: number;
+};
+export type ModelCall = (request: ModelRequest) => Promise<Anthropic.Message>;
+
+export type ToolCall = Pick<Anthropic.ToolUseBlock, 'id' | 'name' | 'input'> & { alwaysConfirm?: boolean; fileAccess?: readonly FileAccessRequest[] };
+
+/** Optional policy and presentation hooks. */
+export interface HarnessFeature {
+  readonly name: string;
+  onModelRetry?(attempt: number, maxRetries: number): void | Promise<void>;
+  fork?(phaseName: string): HarnessFeature;
+  onPhaseStart?(name: string): void | Promise<void>;
+  onPhaseEnd?(name: string, note: string): void | Promise<void>;
+  beforeModelRequest?(request: ModelRequest, callModel: ModelCall): ModelRequest | Promise<ModelRequest>;
+  transformToolResult?(result: Anthropic.ToolResultBlockParam): Anthropic.ToolResultBlockParam | Promise<Anthropic.ToolResultBlockParam>;
+  onUsage?(usage: Anthropic.Usage): void | Promise<void>;
+  authorizeFile?(access: FileAccessRequest, call: ToolCall): boolean | Promise<boolean>;
+  authorizeTool?(call: ToolCall, command: ToolCommand | undefined): boolean | Promise<boolean>;
+  onToolStart?(call: ToolCall): void | Promise<void>;
+  onToolEnd?(call: ToolCall, result: Anthropic.ToolResultBlockParam): void | Promise<void>;
+  onText?(text: string): void | Promise<void>;
+}

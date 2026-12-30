@@ -1,0 +1,8 @@
+node_modules/
+.env
+.idea/
+
+.harness/**
+!.harness/allow-simple-tools.txt
+
+.harness/tokens/

@@ -1,0 +1,209 @@
+# Local agent harness
+
+A simple TypeScript agent loop running directly on Node.js 26, using the Anthropic SDK against Ollama's local Anthropic-compatible endpoint.
+
+Thanks to **Tejas Kumar** for the content and know-how shared in [How to Build a Coding Agent Harness From an Empty Loop](https://tej.as/blog/how-to-build-a-coding-agent-harness). His article inspired this project's agent loop, tools, guard rails, context management, and phases.
+
+## Run
+
+Start Ollama (`ollama serve` if it is not already running), then:
+
+```sh
+npm install
+npm start
+```
+
+The `MODEL` variable in `src/index.ts` defaults to the locally installed `qwen3.5:4b`. Ollama loads model weights from its own model directory (`~/.ollama/models` by default); no cloud API key is needed.
+
+Override the model with an installed tool-capable model:
+
+```sh
+MODEL=llama3.1:8b npm start
+```
+
+You can also copy `.env.example` to `.env` and configure `MODEL` and `OLLAMA_BASE_URL` there. Type `/exit` or press Ctrl-D to quit.
+
+Try: `Use the calculate tool to multiply 17 by 23.`
+
+## Harness
+
+- `src/index.ts`: terminal loop, `MODEL`, SDK configuration.
+- `src/harness.ts`: conversation history, model/tool loop, and tool-round budget.
+- `src/tools.ts`: generic `runTool` and discovered tool registry.
+- `src/tools/command.ts`: command contract and validated `defineTool` helper.
+- `src/tools/factory.ts`: discovers `*.command.ts` modules and finds commands by name.
+- `src/tools/*.command.ts`: calculator, file reading, file writing, and shell commands.
+- `test/`: tests mirroring the source folder structure.
+
+Add tools by default-exporting `defineTool({ name, description, schema, run, permission })` from a new `src/tools/*.command.ts` file. The factory discovers the command at startup; no manual registration is needed. The schema supplies both the model's JSON input schema and runtime validation. Handlers may return a string or JSON-serializable data. Unknown tools, invalid input, execution errors, and serialization errors become `tool_result` blocks with `is_error: true`.
+
+The harness stores each assistant response, executes every requested tool sequentially, and appends **one user message containing all tool results** with matching `tool_use_id` values. After ten tool rounds, it requests a final response with tools disabled. Failed turns are removed from conversation history; tool side effects are not undone. Requests time out after two minutes. Generic requests are not retried; the harness can regenerate responses rejected by Ollama for malformed tool-call XML.
+
+```sh
+npm run check
+npm test
+```
+
+Ollama endpoint reference: [Anthropic Messages API](https://docs.ollama.com/api/anthropic-messages).
+
+File paths and shell working directories resolve from the directory where the agent starts. `write_file` replaces files and creates parent directories. `read_file` accepts UTF-8 files up to 1 MiB. `bash` uses `/bin/bash`, defaults to a 30-second timeout (maximum 120 seconds), and limits each output stream to 1 MiB. Nonzero exits and timeouts become error tool results with captured output. These tools run with the Node process’s filesystem and shell permissions.
+
+Architecture and design are documented in [agent.md](agent.md). Run `npm run test:coverage` to measure all source files and enforce at least 86% global line, branch, and function coverage.
+
+Console output renders Markdown using `marked` and `marked-terminal`, with Chalk labels. The feature lives under `src/features/console/` and plugs into the harness via `features: [createConsoleFeature()]`. Add other features by implementing `HarnessFeature` from `src/features/feature.ts`. Tests mirror the feature folders under `test/features/`. Rendering uses installed packages only and does not fetch remote links or images. Set `NO_COLOR=1` to disable ANSI color output.
+
+Set `VERBOSE=1` in `.env` (the default in the example) to log tool names, IDs, and inputs in yellow. Set `VERBOSE=2` to also log results and errors in blue. `VERBOSE=0` silences tool logs. `NO_COLOR` and redirected output disable ANSI styles.
+
+Configure `GUARD_RAILS` in `.env`:
+
+| Mode | Behavior |
+| --- | --- |
+| `off` | Bypass normal approvals and protected-file restrictions; deletion still asks every time |
+| `simple` (default) | Allow read-only tools; ask before writes, deletes, shell commands, and unclassified tools |
+| `strict` | Ask before every tool |
+
+Choose `1` (once), `2` (always for this session), or `3` (deny). `y`/`yes` still approves once; blank or unrecognized answers deny. Noninteractive sessions deny calls requiring approval. The default simple-mode list allows file/math reads and the read-only Git, GitHub, and Kubernetes tools; other tools require approval unless explicitly allow-listed or approved for the session. Protected files still need informed approval. New tools default to execution permission unless explicitly classified in `defineTool`.
+
+Each tool keeps metadata and implementation together:
+
+```ts
+export default defineTool({
+  name: 'example',
+  description: 'Explain what this tool does to the model.',
+  schema: z.object({ path: z.string().describe('Like src/index.ts') }),
+  permission: 'read',
+  async run({ path }) {
+    return { path };
+  },
+});
+```
+
+The factory exposes Anthropic-compatible `definitions` separately from executable commands. `runTool` finds the command by name, validates input, runs it locally after harness authorization, and returns a `tool_result`.
+
+Use the agent module programmatically:
+
+```ts
+import { Agent } from './src/agent.ts';
+import { createConsoleFeature } from './src/features/console/index.ts';
+import { createGuardRailsFeature } from './src/features/guard-rails/index.ts';
+
+const MODEL = process.env.MODEL ?? 'qwen3.5:4b';
+const agent = new Agent({
+  model: MODEL,
+  features: [
+    createGuardRailsFeature({ mode: 'simple', confirm: async () => false }),
+    createConsoleFeature(),
+  ],
+});
+await agent.runAgent('Read README.md and summarize it.');
+// Reuse the same agent for follow-up turns; agent.messages exposes history.
+```
+
+This example denies calls that need confirmation; the CLI supplies an interactive prompt instead. The agent module composes the SDK and existing harness without duplicating the agent loop.
+
+`src/run-tools.ts` extracts batch execution from the agent loop: `runTools(content, { tools, features, executionAllowed })` ignores non-tool content and returns one ordered result for every tool call, including errors. It preserves guard rails and verbose logging; the harness appends all results in one user message.
+
+Tools are organized by domain, with matching folders under `test/tools/`:
+
+- `src/tools/filesystem/`: `read_file`, `write_file`, `list_files`, `edit_file`.
+- `src/tools/shell/`: `bash`, which executes commands using `/bin/bash`.
+- `src/tools/math/`: `calculate`.
+
+The factory discovers command modules recursively. `list_files` lists immediate directory entries including hidden files. `edit_file` replaces exact text in an existing UTF-8 file; ambiguous matches require `replaceAll: true`. In simple mode, reads and listing are allowed; writes, edits, and Bash require approval. Strict mode asks for every tool.
+
+Task guard rails also bound model work:
+
+```dotenv
+MAX_STEPS=25
+MAX_TOKENS=300000
+```
+
+These limits apply to each user prompt across all model/tool rounds. `MAX_TOKENS` counts reported input plus output (including cached input), while the programmatic `maxTokens` option limits output per response. On reaching a cap, the agent pauses, preserves history, and blocks pending tools. Send a new prompt to continue with a fresh budget. Token checks happen after responses, so a single response can cross the threshold; further work is stopped. Budgets apply in every approval mode. Programmatic options are `maxSteps` and `maxTaskTokens`.
+
+
+Tool approval choices:
+
+- **Allow once** (`1`, `o`, `once`, `y`, `yes`): execute this call; ask again next time.
+- **Always for this session** (`2`, `a`, `always`): allow ordinary calls for this tool until the agent process exits. Protected-file grants are separate, and deletion always requires allow once.
+- **Deny** (`3`, blank, or another answer): skip execution and return an error result.
+
+Session-wide approvals are recorded one tool name per line in `.harness/manual-tools.txt`. This file is ignored by Git and reset at startup; old approvals are not loaded. Editing it during execution does not grant permission.
+
+`.harness/allow-simple-tools.txt` is the persistent simple-mode allow list. It defaults to `calculate`, `list_files`, and `read_file`. Use one exact tool name per line; blank lines and `#` comments are allowed. The file is loaded at startup and replaces simple-mode metadata defaults. Adding a name explicitly allows that tool without asking in simple mode, including write or shell tools. Strict mode ignores this list but respects approvals granted for the current session. Missing files are created automatically; malformed configuration fails startup.
+
+Configure context handling in `.env`:
+
+```dotenv
+CONTEXT_STRATEGY=own
+COMPACT_AT=90000
+MAX_RESULT=12000
+```
+
+| Strategy | Behavior |
+| --- | --- |
+| `none` | Full history, no local clipping or compaction |
+| `own` | Clip tool results and summarize older complete turns using the local model; keep the full transcript in memory |
+| `ollama` | Full history; use Ollama's configured context window and cache behavior, without client compaction |
+
+Ollama's Messages API is stateless: `ollama` mode still resends history and does not automatically summarize it. No unsupported beta compaction/cache options or cloud requests are added. Configure the local model's context window in Ollama separately. For `own`, lower `COMPACT_AT` to suit that window; it is an approximate token threshold and should leave room for the summarization request. Summary calls count against task budgets.
+
+Long tool results include a clipping note. Use `read_file` with byte `offset` and `length` to retrieve smaller ranges; the response includes `nextOffset`. Usage logs show reported prompt/cache/output tokens and zero local API charge, excluding hardware costs.
+
+Phased agents split substantial work into bounded parts:
+
+```dotenv
+PHASES=1
+MAX_PHASES=10
+PHASE_MAX_STEPS=12
+PHASE_MAX_TOKENS=300000
+```
+
+With phases enabled, the lead gets `run_phase({ name, brief })`. It plans the work, gives each fresh agent a self-contained brief, checks the returned note, and aggregates the result. Every phase starts with empty history and ends with a note of at most five lines: what it did, what it found, and what remains. Phase output is indented in the terminal.
+
+Phase workers share the same local model, base tools, guard rails, and session approvals; context/summary state is fresh. Workers cannot delegate further. Phase calls and their compaction calls consume both the phase budget and the lead's overall `MAX_STEPS`/`MAX_TOKENS` budget. For long jobs, raise the overall step cap accordingly (for example `MAX_STEPS=150`); the default of 25 remains in force. `MAX_PHASES` applies separately to each user task. Tool failures and phase pauses return errors, not successful completion notes.
+
+In simple mode, `run_phase` itself requires approval unless explicitly allow-listed or approved for the session. Approval to delegate does not approve the worker's write, edit, or Bash commands. Strict mode checks both delegation and worker tools. Set `PHASES=0` to disable delegation. Programmatic callers use `new Agent({ phases: true, maxPhases: 10, phaseMaxSteps: 12 })`; `system` can supply a custom base instruction.
+
+
+Optional outgoing XML validation:
+
+```dotenv
+VALIDATE_XML=false
+```
+
+Set `VALIDATE_XML=true` to check standalone XML documents and explicitly fenced `xml` snippets anywhere in an outgoing request before sending it. Malformed XML reports its request location and stops that request. The validator is loaded lazily; false skips validation entirely. Ordinary prose mentioning XML tags is left alone. Programmatic callers can set `validateXML: true` on Agent.
+
+Anthropic-compatible requests themselves are JSON. The Qwen error `XML syntax error ... <function> ... </parameter>` can originate from model-generated tool syntax **inside Ollama**, after sending. Client-side XML validation cannot prevent that output failure. The harness recognizes only that specific HTTP 500 parser error and regenerates the failed response up to twice with a corrective instruction and deterministic sampling. Completed tool results stay in history; tools are not replayed by the retry mechanism. Every attempt consumes a model step, and persistent failures pause with history retained. Generic server/network errors are not retried. Failed server generations do not expose token usage, so their token cost cannot be measured from the response.
+
+The agent checks local Ollama before displaying its first prompt. Startup fails if the server cannot be reached or `MODEL` is absent from `/api/tags`; it never downloads a missing model automatically. Programmatic agents check before their first real SDK request too.
+
+When `GUARD_RAILS=off`, startup displays a **red warning** that tool approvals are disabled. `NO_COLOR` and redirected output keep the message readable without ANSI styling.
+
+Additional domains:
+
+| Domain | Tools |
+| --- | --- |
+| Git | `git_status`, `git_diff`, `git_log`, `git_add`, `git_commit`, `git_push` |
+| GitHub | `gh_pr_list`, `gh_pr_view`, `gh_pr_create`, `gh_issue_list`, `gh_issue_create` |
+| Kubernetes | `k8s_context`, `k8s_get`, `k8s_describe`, `k8s_logs`, `k8s_apply`, `k8s_delete` |
+
+Each command has an explicit schema, a fixed executable/argument vector, bounded output, timeout, and read/write/delete permission. Remote writes still pass through the approval gate. Read-only operations are included in the default simple-mode list. Existing user-customized lists are preserved. Git diffs target one explicitly named safe file with external diff/text conversion disabled; staging requires explicit regular files; commits check staged paths; pushes support GitHub HTTPS/SSH remotes via HTTPS credentials, without force/deletion refspecs. Kubernetes reads use an allow list of resource types and exclude Secrets; delete requires a specific resource and name.
+
+Remote authentication is performed only when a remote tool runs:
+
+- GitHub tools and `git_push` use `gh auth login --web` when authentication is needed. Credentials are kept in `.harness/tokens/github/hosts.yml`, with an isolated `GH_CONFIG_DIR`. Ambient token environment variables are ignored in favor of this browser-login store. Tokens are not returned as tool results or embedded in remote URLs.
+- Kubernetes uses the selected kubeconfig context's existing exec/browser-login plugin. A private derived kubeconfig wraps that plugin and captures returned ExecCredential data in `.harness/tokens/kubernetes/`. Valid unexpired credentials are reused; expired credentials invoke the plugin again. The original kubeconfig is left unchanged. This supports exec-plugin authentication, not arbitrary static-token contexts; install and configure your browser-login plugin first. Provider plugins may also maintain their own refresh-token cache.
+
+`.harness/tokens/` is ignored by Git and treated as protected by file tools. Access requires approval in simple/strict modes; off permits it as explicitly configured. On Unix, token directories use mode 0700 and credential files 0600. On Windows, access also depends on the directory's Windows ACLs. These are local plaintext credential stores; they are not encrypted vaults. Install `git`, `gh`, `kubectl`, and your existing Kubernetes login plugin on PATH before using the corresponding tools.
+
+File tools classify known credential/system paths across Linux, macOS, and Windows, including SSH/cloud/kube credentials, `.env` secrets, keychains, Windows registry/credential stores, and harness tokens. In `simple` and `strict`, protected access asks before reading, including resolved symlink targets. The default read allow list cannot silently approve it. Normal always-allow grants do not authorize protected reads; an explicit always grant from a protected-file prompt does so for that tool in this session. In `off`, those file restrictions are bypassed. Linux still inspects the actual opened descriptor and identifies hard links so guarded modes can request informed approval. OS permissions and regular-file/tool-size constraints still apply.
+
+Use `delete_file({ path, recursive: false })` to remove a local file or symlink; directory deletion requires `recursive: true`. Deletion operations and recognized shell deletion commands always require a fresh allow-once decision, including in off mode. Always-allow and simple-mode lists do not bypass deletion approval. Denial leaves the file unchanged. A symlink is unlinked without deleting its target. These are application checks, not a process sandbox: arbitrary executables, Git hooks, or obfuscated shell code can perform operations the harness cannot infer.
+
+## Terminal output security
+
+Untrusted terminal controls are removed before Markdown parsing and at every console display writer. Screen clearing, cursor movement, alternate screens, terminal queries, OSC clipboard/title/hyperlinks, DCS/APC payloads, conceal/blink codes, unsafe control characters, and bidi spoofing controls are stripped. Browser/login diagnostics use a stateful filter so controls split across subprocess chunks cannot reach the terminal. Supported library-generated SGR colors/text styles remain; Chalk and ansi-styles generate formatting, and output is reset after styled writes.
+
+## Contributor and security documentation
+
+Read [AGENTS.md](AGENTS.md) for future coding instructions, [skills.md](skills.md) for feature/tool/new-harness workflows, [agent.md](agent.md) for design, and [security_best_practices_report.md](security_best_practices_report.md) for the security review, remediations and remaining boundaries. Programmatic agents install a fail-closed approval feature when the caller does not provide an authorization feature; provide an explicit confirmation implementation for guarded writes.

@@ -1,0 +1,17 @@
+export const GUARD_RAILS_OFF_WARNING = [
+  '```text',
+  '======================================================================',
+  '  DANGER: GUARD_RAILS=off -- FULL ACCESS WITHOUT APPROVAL',
+  '======================================================================',
+  '  Normal tool approvals and protected-file checks are DISABLED.',
+  '  The agent can read secrets and credentials, modify files,',
+  '  run commands, and change remote GitHub or Kubernetes resources',
+  '  without asking you first. Actions may be irreversible.',
+  '',
+  '  Deletion tools and recognized delete commands STILL REQUIRE APPROVAL.',
+  '  BE AWARE OF WHAT YOU ARE DOING.',
+  '  Use this mode only if you trust the task, tools, and environment.',
+  '  Set GUARD_RAILS=simple or strict to restore approval checks.',
+  '======================================================================',
+  '```',
+].join('\n');
