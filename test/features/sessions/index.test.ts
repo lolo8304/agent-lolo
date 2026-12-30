@@ -121,3 +121,21 @@ test('CLI accepts run-only model and guard-rail overrides and validates their va
   for (const mode of ['off', 'simple', 'strict']) assert.equal(cliOptions(['--guard-rails', mode])['guard-rails'], mode);
   for (const args of [['--model'], ['--model', ''], ['--model', '  '], ['--guard-rails'], ['--guard-rails', 'invalid']]) assert.throws(() => cliOptions(args));
 });
+
+test('deleting one session requires fresh confirmation and preserves all others and config', async () => {
+  const { deleteSession } = await import('../../../src/features/sessions/index.ts');
+  const home = await mkdtemp(join(tmpdir(), 'harness-delete-one-'));
+  try {
+    const first = await Session.open({ home, model: 'local' });
+    const second = await Session.open({ home, model: 'local' });
+    for (const session of [first, second]) await session.completeTurn([{ role: 'user', content: 'Q' }, { role: 'assistant', content: 'A' }]);
+    await writeFile(join(home, '.env'), 'MODEL=local');
+    assert.equal(await deleteSession(first.data.id, async () => false, home), false);
+    assert.equal((await listSessions(home)).length, 2);
+    assert.equal(await deleteSession(first.data.id, async () => true, home), true);
+    assert.equal((await listSessions(home))[0].id, second.data.id);
+    assert.equal(await readFile(join(home, '.env'), 'utf8'), 'MODEL=local');
+    await assert.rejects(deleteSession('../tokens', async () => true, home));
+    assert.equal(await deleteSession(first.data.id, async () => { throw new Error('missing sessions should not prompt'); }, home), false);
+  } finally { await rm(home, { recursive: true, force: true }); }
+});

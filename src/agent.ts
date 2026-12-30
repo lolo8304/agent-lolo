@@ -1,7 +1,8 @@
-import { createGuidanceFeature } from './features/guidance/index.ts';
+import { preloadOllama } from './features/ollama/preload.ts';
+import { createGuidanceFeature, type GuidanceSnapshot } from './features/guidance/index.ts';
 import { withCancellation } from './features/cancellation/index.ts';
 import Anthropic from '@anthropic-ai/sdk';
-import { verifyOllama } from './features/ollama/index.ts';
+import { verifyOllama, localOllamaURL } from './features/ollama/index.ts';
 import { createGuardRailsFeature, parseGuardRailsMode } from './features/guard-rails/index.ts';
 import { parseValidateXML } from './features/xml-validation/index.ts';
 import { AgentHarness, type CreateMessage } from './harness.ts';
@@ -16,6 +17,8 @@ export interface AgentOptions {
   model?: string;
   signal?: AbortSignal;
   streaming?: boolean;
+  ready?: Promise<void>;
+  guidance?: { snapshot?: GuidanceSnapshot; onChange?: (snapshot: GuidanceSnapshot) => void | Promise<void> };
   initialMessages?: readonly Anthropic.MessageParam[];
   onHistoryChange?: (messages: readonly Anthropic.MessageParam[]) => Promise<void>;
   system?: string;
@@ -47,18 +50,22 @@ export class Agent {
     this.signal = options.signal;
     this.model = options.model ?? process.env.MODEL ?? 'qwen3.5:9b';
     const createMessage = options.createMessage ?? (() => {
-      const baseURL = options.baseURL ?? process.env.OLLAMA_BASE_URL ?? 'http://localhost:11434';
+      const baseURL = localOllamaURL(options.baseURL ?? process.env.OLLAMA_BASE_URL ?? 'http://localhost:11434').toString();
       const client = new Anthropic({
         baseURL,
         apiKey: 'ollama',
         maxRetries: 0,
         timeout: 120_000,
       });
-      let ready: Promise<void> | undefined;
+      let ready: Promise<void> | undefined = options.ready;
       return async (request: Parameters<CreateMessage>[0], onFirstToken?: () => void) => {
         options.signal?.throwIfAborted();
-        try { await (ready ??= verifyOllama(baseURL, this.model)); }
+        try { await (ready ??= (async () => {
+          await verifyOllama(baseURL, this.model);
+          await preloadOllama(baseURL, this.model, fetch, options.signal);
+        })()); }
         catch (error) { ready = undefined; throw error; }
+        options.signal?.throwIfAborted();
         if (!options.streaming) return client.messages.create(request, { signal: options.signal });
         const stream = client.messages.stream(request, { signal: options.signal });
         stream.once('text', () => onFirstToken?.());
@@ -79,6 +86,7 @@ export class Agent {
       maxResult: options.maxResult ?? Number(process.env.MAX_RESULT ?? 12_000),
     })];
     const guidance = features.some(feature => feature.name === 'guidance:agent.md') ? [] : [createGuidanceFeature({
+      ...options.guidance,
       authorize: async access => {
         const guards = features.filter(feature => feature.authorizeFile);
         if (!guards.length) return process.env.GUARD_RAILS === 'off';

@@ -250,3 +250,25 @@ features/home/config loads an existing project .harness/.env before the user-hom
 ### Per-invocation model and guard overrides
 
 CLI --model and --guard-rails are validated before startup and override the loaded environment for this process only. The effective MODEL drives local preflight and all lead/phase requests; the effective GUARD_RAILS drives the warning, common gate and file helpers. Process-memory environment values are updated so nested helpers inherit the effective run configuration; env files are never rewritten. Session metadata retains the configured model captured before overrides, and no CLI guard mode is serialized. Resume/picker agents keep the current run's flags without changing future runs.
+
+### Retained project guidance
+
+features/guidance loads the working repository's agent.md through protected-file helpers and adds one system-context block. A SHA-256 snapshot (path/hash/content) belongs to the session, is restored on resume, and is updated only after changed file contents are detected at a new user turn. Model/tool rounds reuse it; phase feature forks share snapshot state but keep their own turn tracking. Raw conversation messages and titles are untouched. Missing/removed guidance clears that system-context block; guidance is capped at 64 KiB and decoded as strict UTF-8. Session snapshots still wait for a completed first Q&A. API requests resend retained context because the local Messages API is stateless.
+
+### Shared pickers, deletion and saved model choices
+
+features/picker owns the centered scrollable modal used by session and model wrappers. It sanitizes labels/errors, reserves space for an active-item dot after the row text, and distinguishes that dot from the selection highlight. Session Backspace/Delete opens a fresh confirmation; Enter performs one deletion, Escape cancels, and repeated keys during deletion are ignored. Closed modals cannot redraw after asynchronous deletion. Session IDs are UUID-validated and deletion is restricted to the session root. Deleting the active session replaces its Agent/history with a new memory-only session.
+
+Option+M/extended Ctrl+M invokes the model picker through features/models. Model names come from listOllamaModels on the validated loopback tags endpoint. The selected model is rechecked before an explicit persistent save. saveDefaultModel updates only MODEL in the private home env file via atomic replacement, preserving other settings and line endings. The current session's model metadata and agent transport update while retaining history. CLI --model remains ephemeral; choosing a model in the modal is the deliberate exception. Project/environment overrides remain higher priority than the saved home default on later starts. Prompt drafts survive model selection/cancellation; bare CR always submits rather than opening the picker.
+
+### Live verbosity shortcut
+
+Option+V is a prompt-only action that cycles one process-local level through 0/1/2 and restores pending draft text. sessionPrompt obtains a live level getter for its you>/you verbose>/you verbose2> label. Console features accept a verbosity getter; forks keep that getter so phase output follows the current level without rebuilding the Agent. Initial level comes from -v/-vv or VERBOSE, and no toggle is serialized to configuration or session data.
+
+### First-request diagnostics
+
+features/ollama/diagnostics observes onModelStart(request) and shared lifecycle hooks. For the first actual request to each model in a process, verbosity 1/2 reports approximate serialized prompt tokens and wall time. A concurrent, cancellable, 750 ms local /api/ps probe reports observed model residency; it never blocks or fails inference. Cold loading is identified as a possible cost only when Ollama reports that the model is not resident. Streaming first-token timing is measured separately; regular mode explicitly reports that it waits for the complete answer. Probe output is suppressed after completion/interruption and quiet mode makes no diagnostic requests.
+
+### Background model preload
+
+features/ollama/preload sends an empty local /api/generate request with keep_alive=-1 and stream=false. The CLI verifies service/model availability first, then shares one background preload promise with the Agent while immediately displaying the prompt. AgentOptions.ready prevents duplicate warmups; default library transport prepares lazily when that promise is absent. All URL paths remain loopback-validated even with injected readiness. First inference awaits the same promise, phase workers reuse the parent transport, and picker model changes cancel an obsolete pending load. Normal exit/interrupt cancels the load without saving an incomplete session; failed loads stop the CLI after restoring terminal state and report a single error. Verbose diagnostics can identify a question waiting on preload. This requests retention without altering the Ollama server's global environment or later request settings.

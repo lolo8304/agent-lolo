@@ -356,6 +356,7 @@ test('thinking dots rotate while waiting and stop at the first streamed token be
       response.end(JSON.stringify({ models: [{ name: MODEL }] }));
       return;
     }
+    if (request.url === '/api/generate') { request.resume(); response.end(JSON.stringify({ done: true })); return; }
     let body = '';
     for await (const chunk of request) body += chunk;
     assert.equal(JSON.parse(body).stream, true);
@@ -518,6 +519,7 @@ for (const streaming of [false, true]) {
         response.end(JSON.stringify({ models: [{ name: MODEL }] }));
         return;
       }
+      if (request.url === '/api/generate') { request.resume(); response.end(JSON.stringify({ done: true })); return; }
       let body = '';
       for await (const chunk of request) body += chunk;
       assert.equal(Boolean(JSON.parse(body).stream), streaming);
@@ -585,6 +587,7 @@ test('-v and -vv override VERBOSE while preserving yellow calls and blue results
       const session = new CLISession(root, env, [...args]);
       try {
         await session.nextPrompt(0);
+        assert.ok(session.text.endsWith(results ? 'you verbose2> ' : 'you verbose> '));
         const start = session.text.length;
         session.send('read');
         await session.nextPrompt(start);
@@ -771,4 +774,296 @@ test('the CLI adds repository agent.md guidance in none, own and ollama context 
     }
     assert.deepEqual(fixture.errors, []);
   } finally { await fixture.close(); await rm(root, { recursive: true, force: true }); }
+});
+
+test('session guidance is retained once across resume and replaced only after file contents change', { timeout: 15000 }, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'harness-guidance-state-'));
+  const state = join(root, 'state');
+  const path = join(root, 'agent.md');
+  await writeFile(path, 'GUIDANCE_VERSION_A');
+  const fixture = await modelServer({ first: {}, second: {}, third: {}, fourth: {} });
+  const env = { ...process.env, HARNESS_HOME: state, MODEL, OLLAMA_BASE_URL: fixture.url, GUARD_RAILS: 'simple', PHASES: '0', CONTEXT_STRATEGY: 'none' };
+  let session = new CLISession(root, env);
+  const turn = async (text: string) => { const from = session.text.length; session.send(text); await session.nextPrompt(from); };
+  try {
+    await session.nextPrompt(0);
+    await turn('first');
+    const id = await savedSessionId(state);
+    const savedPath = join(state, 'sessions', id, 'context.json');
+    const original = JSON.parse(await readFile(savedPath, 'utf8')).guidance;
+    assert.equal(original.content, 'GUIDANCE_VERSION_A');
+    await writeFile(path, 'GUIDANCE_VERSION_A');
+    await turn('second');
+    assert.deepEqual(JSON.parse(await readFile(savedPath, 'utf8')).guidance, original);
+    await session.exit();
+    session = new CLISession(root, env, ['-s', id]);
+    await session.nextPrompt(0);
+    await turn('third');
+    assert.deepEqual(JSON.parse(await readFile(savedPath, 'utf8')).guidance, original);
+    await writeFile(path, 'GUIDANCE_VERSION_B');
+    await turn('fourth');
+    const updated = JSON.parse(await readFile(savedPath, 'utf8'));
+    assert.equal(updated.guidance.content, 'GUIDANCE_VERSION_B');
+    assert.notEqual(updated.guidance.hash, original.hash);
+    assert.doesNotMatch(fixture.requests.at(-1)!.system as string, /GUIDANCE_VERSION_A/);
+    assert.equal(((fixture.requests.at(-1)!.system as string).match(/GUIDANCE_VERSION_B/g) ?? []).length, 1);
+    assert.doesNotMatch(JSON.stringify(updated.messages), /GUIDANCE_VERSION/);
+    assert.equal(updated.title, 'first');
+    assert.equal(await session.exit(), 0);
+  } finally { await session.dispose(); await fixture.close(); await rm(root, { recursive: true, force: true }); }
+});
+
+for (const mode of ['off', 'simple', 'strict']) {
+  test(`session picker deletion confirms in ${mode}, marks current, and resets a deleted active session`, { timeout: 15000 }, async () => {
+    const root = await mkdtemp(join(tmpdir(), 'harness-picker-delete-'));
+    const state = join(root, 'state');
+    const previous = await Session.open({ home: state, model: MODEL });
+    await previous.completeTurn([{ role: 'user', content: 'old question' }, { role: 'assistant', content: 'old answer' }]);
+    const path = join(state, 'sessions', previous.data.id, 'context.json');
+    const fixture = await modelServer({ fresh: {} });
+    const session = new CLISession(root, { ...process.env, HARNESS_HOME: state, MODEL, OLLAMA_BASE_URL: fixture.url, GUARD_RAILS: mode, PHASES: '0', CONTEXT_STRATEGY: 'none' }, ['-s', previous.data.id]);
+    try {
+      await session.nextPrompt(0);
+      let from = session.stdout.length;
+      session.sendRaw('\u001bl');
+      await session.waitFor(() => session.stdout.slice(from).includes('┌') ? true : undefined);
+      assert.ok(session.stdout.slice(from).includes(' ●'));
+      from = session.text.length;
+      session.sendRaw('\u007f');
+      await session.waitFor(() => session.text.slice(from).includes('Delete selected session?') ? true : undefined);
+      await access(path);
+      session.sendRaw('\u001b');
+      await access(path);
+      from = session.text.length;
+      session.sendRaw('\u001b[3~');
+      await session.waitFor(() => session.text.slice(from).includes('Delete selected session?') ? true : undefined);
+      await access(path);
+      from = session.text.length;
+      session.sendRaw('\r');
+      await session.waitFor(() => session.text.slice(from).includes('No saved sessions') ? true : undefined);
+      await assert.rejects(access(path));
+      from = session.text.length;
+      session.sendRaw('\u001b');
+      await session.nextPrompt(from);
+      from = session.text.length;
+      session.send('fresh');
+      await session.nextPrompt(from);
+      assert.equal(fixture.requests[0].messages.length, 1);
+      assert.equal(fixture.requests[0].messages[0].content, 'fresh');
+      assert.notEqual(await savedSessionId(state), previous.data.id);
+      assert.equal(await session.exit(), 0);
+    } finally { await session.dispose(); await fixture.close(); await rm(root, { recursive: true, force: true }); }
+  });
+}
+
+test('model picker uses Ollama API, marks current, saves an explicit default and preserves session history', { timeout: 15000 }, async () => {
+  const { parseEnv } = await import('node:util');
+  const root = await mkdtemp(join(tmpdir(), 'harness-model-picker-'));
+  const state = join(root, 'state');
+  const selected = 'z-selected:9b';
+  const fixture = await modelServer({ first: {}, second: {}, next: {} }, { models: [MODEL, selected] });
+  const env = { ...process.env, HARNESS_HOME: state, MODEL, OLLAMA_BASE_URL: fixture.url, GUARD_RAILS: 'simple', PHASES: '0', CONTEXT_STRATEGY: 'none' };
+  let session = new CLISession(root, env);
+  try {
+    await session.nextPrompt(0);
+    let from = session.text.length;
+    session.send('first');
+    await session.nextPrompt(from);
+    const id = await savedSessionId(state);
+    const savedPath = join(state, 'sessions', id, 'context.json');
+    from = session.stdout.length;
+    session.sendRaw('\u001bm');
+    await session.waitFor(() => session.stdout.slice(from).includes('Models - Up/Down') ? true : undefined);
+    assert.ok(session.stdout.slice(from).includes(' ●'));
+    const chosenFrom = session.text.length;
+    session.sendRaw('\u001b[B\r');
+    await session.waitFor(() => session.text.slice(chosenFrom).includes(`Model: ${selected}. Saved default`) && session.text.endsWith('you> ') ? true : undefined);
+    assert.equal(parseEnv(await readFile(join(state, '.env'), 'utf8')).MODEL, selected);
+    assert.equal(JSON.parse(await readFile(savedPath, 'utf8')).model, selected);
+    from = session.text.length;
+    session.send('second');
+    await session.nextPrompt(from);
+    assert.equal(fixture.requests.at(-1)!.model, selected);
+    assert.equal(fixture.requests.at(-1)!.messages[0].content, 'first');
+    assert.equal(JSON.parse(await readFile(savedPath, 'utf8')).messages.length, 4);
+    session.sendRaw('unsent draft');
+    from = session.stdout.length;
+    session.sendRaw('\u001b[109;5u');
+    await session.waitFor(() => session.stdout.slice(from).includes('Models - Up/Down') ? true : undefined);
+    assert.match(session.stdout.slice(from), /Models/);
+    const cancelFrom = session.text.length;
+    session.sendRaw('\u001b');
+    await session.nextPrompt(cancelFrom);
+    await session.waitFor(() => session.text.slice(cancelFrom).includes('you> unsent draft') ? true : undefined);
+    assert.equal(fixture.requests.length, 2);
+    session.sendRaw('\u0004');
+    assert.equal(await session.waitForExit(), 0);
+    const nextEnv: NodeJS.ProcessEnv = { ...env };
+    delete nextEnv.MODEL;
+    session = new CLISession(root, nextEnv);
+    await session.nextPrompt(0);
+    assert.ok(session.text.includes(`Local agent: ${selected}`));
+    from = session.text.length;
+    session.send('next');
+    await session.nextPrompt(from);
+    assert.equal(fixture.requests.at(-1)!.model, selected);
+    assert.equal(await session.exit(), 0);
+    assert.deepEqual(fixture.errors, []);
+  } finally { await session.dispose(); await fixture.close(); await rm(root, { recursive: true, force: true }); }
+});
+
+test('Option+V cycles prompt labels and live verbosity without submitting drafts or saving settings', { timeout: 15000 }, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'harness-verbosity-toggle-'));
+  const state = join(root, 'state');
+  const path = join(root, 'ordinary.txt');
+  await writeFile(path, 'synthetic output');
+  const fixture = await modelServer(Object.fromEntries(['zero', 'one', 'two', 'quiet', 'prefixsuffix'].map(key => [key, { tool: 'read_file' as const, path }])));
+  const env: NodeJS.ProcessEnv = { ...process.env, HARNESS_HOME: state, MODEL, OLLAMA_BASE_URL: fixture.url, GUARD_RAILS: 'simple', PHASES: '0', CONTEXT_STRATEGY: 'none', VERBOSE: '0', TERM: 'xterm-256color' };
+  delete env.NO_COLOR; delete env.FORCE_COLOR;
+  const session = new CLISession(root, env);
+  const turn = async (question: string) => {
+    const from = session.text.length;
+    const raw = session.stdout.length;
+    session.send(question);
+    await session.nextPrompt(from);
+    return session.stdout.slice(raw);
+  };
+  const toggle = async (key: string, label: string) => {
+    const from = session.text.length;
+    const count = fixture.requests.length;
+    session.sendRaw(key);
+    await session.waitFor(() => session.text.slice(from).endsWith(label) ? true : undefined);
+    assert.equal(fixture.requests.length, count);
+  };
+  try {
+    await session.nextPrompt(0);
+    assert.ok(session.text.endsWith('you> '));
+    const config = await readFile(join(state, '.env'), 'utf8');
+    assert.doesNotMatch(await turn('zero'), /tool>/);
+    await toggle('\u001bv', 'you verbose> ');
+    const one = await turn('one');
+    assert.match(one, /\u001b\[33mtool>/);
+    assert.doesNotMatch(one, /\u001b\[34mtool>/);
+    await toggle('√', 'you verbose2> ');
+    const two = await turn('two');
+    assert.match(two, /\u001b\[33mtool>/);
+    assert.match(two, /\u001b\[34mtool>/);
+    await toggle('\u001b[118;3u', 'you> ');
+    assert.doesNotMatch(await turn('quiet'), /tool>/);
+    session.sendRaw('prefix');
+    await session.waitFor(() => session.text.endsWith('you> prefix') ? true : undefined);
+    await toggle('\u001bv', 'you verbose> prefix');
+    const count = fixture.requests.length;
+    const from = session.text.length;
+    session.sendRaw('suffix\r');
+    await session.nextPrompt(from);
+    assert.equal(fixture.requests.length, count + 2);
+    assert.equal(fixture.requests.at(-2)!.messages.at(-1)!.content, 'prefixsuffix');
+    assert.equal(await session.exit(), 0);
+    assert.equal(await readFile(join(state, '.env'), 'utf8'), config);
+    const saved = JSON.parse(await readFile(join(state, 'sessions', await savedSessionId(state), 'context.json'), 'utf8'));
+    assert.equal(saved.verbose, undefined);
+    assert.deepEqual(fixture.errors, []);
+  } finally { await session.dispose(); await fixture.close(); await rm(root, { recursive: true, force: true }); }
+});
+
+test('.env verbosity is reflected in the very first prompt without toggling', { timeout: 15000 }, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'harness-startup-verbosity-'));
+  const fixture = await modelServer({});
+  try {
+    for (const level of [0, 1, 2]) {
+      const state = join(root, `state-${level}`);
+      await mkdir(state);
+      const contents = `VERBOSE=${level}\n`;
+      await writeFile(join(state, '.env'), contents);
+      const env: NodeJS.ProcessEnv = { ...process.env, HARNESS_HOME: state, MODEL, OLLAMA_BASE_URL: fixture.url, GUARD_RAILS: 'simple', PHASES: '0' };
+      delete env.VERBOSE;
+      const session = new CLISession(root, env);
+      try {
+        await session.nextPrompt(0);
+        assert.ok(session.text.endsWith(['you> ', 'you verbose> ', 'you verbose2> '][level]));
+        assert.equal(await session.exit(), 0);
+        assert.equal(await readFile(join(state, '.env'), 'utf8'), contents);
+        assert.deepEqual(await readdir(join(state, 'sessions')), []);
+      } finally { await session.dispose(); }
+    }
+  } finally { await fixture.close(); await rm(root, { recursive: true, force: true }); }
+});
+
+test('verbose first-request diagnostics report observed cold load, prompt size and regular-mode waiting', { timeout: 10000 }, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'harness-cold-diagnostics-'));
+  const fixture = await modelServer({ first: {}, second: {} }, { loadedModels: [], responseDelayMs: 100 });
+  const session = new CLISession(root, { ...process.env, HARNESS_HOME: join(root, 'state'), MODEL, OLLAMA_BASE_URL: fixture.url, GUARD_RAILS: 'simple', PHASES: '0', CONTEXT_STRATEGY: 'none', VERBOSE: '1' });
+  try {
+    await session.nextPrompt(0);
+    let from = session.text.length;
+    session.send('first');
+    await session.nextPrompt(from);
+    assert.match(session.text, /request> First request for/);
+    assert.match(session.text, /approximately \d+ prompt tokens/);
+    assert.match(session.text, /not loaded/);
+    assert.match(session.text, /may need to load model weights/);
+    assert.match(session.text, /Regular mode waits for the entire answer/);
+    assert.match(session.text, /First request ended after \d+\.\d{2}s/);
+    from = session.text.length;
+    session.send('second');
+    await session.nextPrompt(from);
+    assert.equal((session.text.match(/request> First request for/g) ?? []).length, 1);
+    assert.equal(await session.exit(), 0);
+    assert.deepEqual(fixture.errors, []);
+  } finally { await session.dispose(); await fixture.close(); await rm(root, { recursive: true, force: true }); }
+});
+
+test('preloading runs behind the prompt and the first question waits for the shared load', { timeout: 10000 }, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'harness-background-preload-'));
+  const state = join(root, 'state');
+  const gate = Promise.withResolvers<void>();
+  const fixture = await modelServer({ hello: {} }, { preloadGate: gate.promise });
+  const session = new CLISession(root, { ...process.env, HARNESS_HOME: state, MODEL: 'env-unavailable:latest', OLLAMA_BASE_URL: fixture.url, GUARD_RAILS: 'simple', PHASES: '0', CONTEXT_STRATEGY: 'none', VERBOSE: '0' }, ['--model', MODEL]);
+  try {
+    await session.nextPrompt(0);
+    await fixture.preloadStarted;
+    assert.deepEqual(fixture.preloads, [{ model: MODEL, keep_alive: -1, stream: false }]);
+    assert.deepEqual(await readdir(join(state, 'sessions')), []);
+    const from = session.text.length;
+    session.send('hello');
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal(fixture.requests.length, 0);
+    gate.resolve();
+    await session.nextPrompt(from);
+    assert.equal(fixture.requests.length, 1);
+    assert.equal(fixture.preloads.length, 1);
+    assert.equal(await session.exit(), 0);
+    assert.deepEqual(fixture.errors, []);
+  } finally { gate.resolve(); await session.dispose(); await fixture.close(); await rm(root, { recursive: true, force: true }); }
+});
+
+test('exit cancels a pending background preload without creating a session', { timeout: 10000 }, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'harness-preload-cancel-'));
+  const state = join(root, 'state');
+  const gate = Promise.withResolvers<void>();
+  const fixture = await modelServer({}, { preloadGate: gate.promise });
+  const session = new CLISession(root, { ...process.env, HARNESS_HOME: state, MODEL, OLLAMA_BASE_URL: fixture.url, GUARD_RAILS: 'simple', VERBOSE: '0' });
+  try {
+    await session.nextPrompt(0);
+    await fixture.preloadStarted;
+    session.sendRaw('\u0004');
+    assert.equal(await session.waitForExit(3000), 0);
+    assert.deepEqual(await readdir(join(state, 'sessions')), []);
+    assert.equal(fixture.requests.length, 0);
+    assert.doesNotMatch(session.errors, /error>/);
+  } finally { gate.resolve(); await session.dispose(); await fixture.close(); await rm(root, { recursive: true, force: true }); }
+});
+
+test('background preload failure stops clearly without sending a question or saving a session', { timeout: 10000 }, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'harness-preload-fail-'));
+  const state = join(root, 'state');
+  const fixture = await modelServer({}, { preloadError: 'insufficient memory' });
+  const session = new CLISession(root, { ...process.env, HARNESS_HOME: state, MODEL, OLLAMA_BASE_URL: fixture.url, GUARD_RAILS: 'simple', VERBOSE: '0' });
+  try {
+    assert.equal(await session.waitForExit(3000), 1);
+    assert.match(session.errors, /could not preload.*insufficient memory/);
+    assert.deepEqual(await readdir(join(state, 'sessions')), []);
+    assert.equal(fixture.requests.length, 0);
+  } finally { await session.dispose(); await fixture.close(); await rm(root, { recursive: true, force: true }); }
 });

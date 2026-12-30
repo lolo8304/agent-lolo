@@ -20,3 +20,13 @@ test('Ctrl+C is an explicit interrupt, including extended key packets', () => {
   for (const packet of ['\u0003', '\u001b[99;5u', '\u001b[27;5;99~', '\u001b[99;9u']) assert.equal(inputAction(packet), 'interrupt');
   assert.equal(inputAction('\u001b[99;5:3u'), 'ignore');
 });
+
+test('Option+M and extended Ctrl+M open models while ordinary Enter still submits', () => {
+  for (const packet of ['\u001bm', 'µ', '\u001b[109;5u', '\u001b[27;5;109~']) assert.equal(inputAction(packet), 'model');
+  assert.equal(inputAction('\r'), 'submit');
+});
+
+test('Option+V cycles verbosity for legacy, composed macOS and extended packets', () => {
+  for (const packet of ['\u001bv', '√', '\u001b[118;3u']) assert.equal(inputAction(packet), 'verbosity');
+  assert.equal(inputAction('\u0016'), 'edit', 'Ctrl+V retains its existing meaning');
+});

@@ -1,3 +1,4 @@
+import { modelNameSchema } from '../ollama/index.ts';
 import { parseArgs } from 'node:util';
 import { z } from 'zod';
 
@@ -17,7 +18,10 @@ State: $HOME/.harness (override with HARNESS_HOME).
 Tools work in the current repository; resuming does not change directories.
 Model: --model, then MODEL environment variable. Inside the agent: /exit, Ctrl+D, or Ctrl+C to quit.
 Shift+Enter: newline (requires distinct terminal key sequence); Enter: send.
-Option+L: boxed session picker; Up/Down select, Enter resume, Escape cancel.
+Option+V: cycle verbosity 0 -> 1 -> 2 -> 0 for this run.
+Option+M / Ctrl+M: choose and save the default model.
+Option+L: sessions; Up/Down select, Enter resume, Escape cancel.
+Backspace/Delete: confirm removal of selected session. A dot marks the active item.
 `;
 
 export function cliOptions(args = process.argv.slice(2)) {
@@ -25,7 +29,7 @@ export function cliOptions(args = process.argv.slice(2)) {
     help: { type: 'boolean', short: 'h' }, list: { type: 'boolean' }, clean: { type: 'boolean' }, streaming: { type: 'boolean' }, verbose: { type: 'boolean', short: 'v', multiple: true }, session: { type: 'string', short: 's' }, model: { type: 'string' }, 'guard-rails': { type: 'string' },
   } });
   if ([values.help, values.list, values.clean, values.session !== undefined].filter(Boolean).length > 1) throw new Error('Use --help, --list, --clean, or -s separately');
-  if (values.model !== undefined) values.model = z.string().min(1).regex(/^[^\s\p{Cc}]+$/u, 'Model must be a nonempty name without whitespace or control characters').parse(values.model);
+  if (values.model !== undefined) values.model = modelNameSchema.parse(values.model);
   if (values['guard-rails'] !== undefined) z.enum(['off', 'simple', 'strict']).parse(values['guard-rails']);
   if (values.session !== undefined) z.uuid().parse(values.session);
   return values;

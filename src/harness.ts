@@ -67,7 +67,7 @@ export class AgentHarness {
       };
       let response: Anthropic.Message;
       try {
-        for (const feature of this.options.features ?? []) await feature.onModelStart?.();
+        for (const feature of this.options.features ?? []) await feature.onModelStart?.(request);
         response = await this.options.createMessage({ ...request, max_tokens: Math.min(request.max_tokens, taskBudget.remainingTokens, parentBudget?.remainingTokens ?? Infinity) }, onFirstToken);
       } finally {
         for (const feature of this.options.features ?? []) await feature.onModelEnd?.();

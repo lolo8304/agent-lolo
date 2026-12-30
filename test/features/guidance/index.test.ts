@@ -9,11 +9,12 @@ import type { ModelRequest } from '../../../src/features/feature.ts';
 const request = (): ModelRequest => ({ model: 'test', max_tokens: 100, system: 'Base task instructions.', messages: [{ role: 'user', content: 'Task' }] });
 const noModel = async (): Promise<never> => { throw new Error('Guidance loading must not call the model'); };
 
-test('agent.md is read into system context once, preserves history and is not duplicated', async () => {
+test('guidance is added once per session and updated only when content changes', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'harness-guidance-'));
   try {
     await writeFile(join(directory, 'agent.md'), 'Use TypeScript and verify changes with npm run check.');
-    const feature = createGuidanceFeature({ directory });
+    let updates = 0;
+    const feature = createGuidanceFeature({ directory, onChange: () => { updates++; } });
     const original = request();
     const result = await feature.beforeModelRequest!(original, noModel);
     assert.match(result.system as string, /Base task instructions/);
@@ -21,8 +22,15 @@ test('agent.md is read into system context once, preserves history and is not du
     assert.equal(result.messages, original.messages);
     assert.equal(original.system, 'Base task instructions.');
     await writeFile(join(directory, 'agent.md'), 'Changed after startup');
+    const sameTurn = await feature.beforeModelRequest!({ ...request(), messages: original.messages }, noModel);
+    assert.equal(sameTurn.system, result.system, 'tool rounds reuse the session context');
+    assert.equal(updates, 1);
     const next = await feature.beforeModelRequest!(request(), noModel);
-    assert.equal(next.system, result.system, 'stable per-agent guidance is reused');
+    assert.match(next.system as string, /Changed after startup/);
+    assert.doesNotMatch(next.system as string, /Use TypeScript/);
+    assert.equal(updates, 2);
+    await feature.beforeModelRequest!(request(), noModel);
+    assert.equal(updates, 2, 'unchanged content is not added again');
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 

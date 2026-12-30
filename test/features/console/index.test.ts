@@ -115,3 +115,28 @@ test('tool and phase labels cannot inject clipboard or cursor control sequences'
     assert.doesNotMatch(text, /YXR0YWNr/);
   }
 });
+
+test('live verbosity changes update parent and phase loggers without rebuilding features', async () => {
+  let level = 0;
+  let output = '';
+  const feature = createConsoleFeature({ verbose: () => level, color: true, write: text => { output += text; } });
+  const phase = feature.fork!('phase');
+  const call = { name: 'read_file', id: 'call', input: { path: 'fixture' } };
+  const result = { type: 'tool_result' as const, tool_use_id: 'call', content: 'output' };
+  await phase.onToolStart?.(call);
+  assert.equal(output, '');
+  level = 1;
+  await feature.onToolStart?.(call);
+  await phase.onToolStart?.(call);
+  assert.match(output, /\u001b\[33m/);
+  await phase.onToolEnd?.(call, result);
+  assert.doesNotMatch(output, /\u001b\[34m/);
+  level = 2;
+  await phase.onToolEnd?.(call, result);
+  assert.match(output, /\u001b\[34m/);
+  const previous = output;
+  level = 0;
+  await phase.onToolStart?.(call);
+  await phase.onToolEnd?.(call, result);
+  assert.equal(output, previous);
+});

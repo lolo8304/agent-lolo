@@ -63,7 +63,7 @@ export class CLISession {
       const text = this.text.slice(from);
       if (text.includes('Deletion requires approval:')) return 'deletion';
       if (text.includes('Allow [1] once, [2] always for this session')) return 'approval';
-      if (text.includes('you> ')) return 'user';
+      if (/you(?: verbose2?)?> /.test(text)) return 'user';
     });
   }
 

@@ -14,7 +14,7 @@ export function createConsoleFeature(options: {
   write?: (text: string) => void;
   writeError?: (text: string) => void;
   color?: boolean;
-  verbose?: number;
+  verbose?: number | (() => number);
 } = {}): ConsoleFeature {
   const color = options.color ?? Boolean(process.stdout.isTTY && !('NO_COLOR' in process.env));
   const style = new Chalk({ level: color ? 1 : 0 });
@@ -22,6 +22,7 @@ export function createConsoleFeature(options: {
   const errorOutput = options.writeError ?? ((text: string) => { process.stderr.write(text); });
   const write = (text: string) => output(sanitizeTerminalOutput(text, color));
   const writeError = (text: string) => errorOutput(sanitizeTerminalOutput(text, color));
+  const verbosity = () => typeof options.verbose === 'function' ? options.verbose() : options.verbose ?? 0;
   let spent = 0;
   return {
     name: 'console',
@@ -40,22 +41,22 @@ export function createConsoleFeature(options: {
       write(`\n${style.cyan('phase>')} ${markdownToConsole(name, color)}\n`);
     },
     onPhaseEnd(name, _note) {
-      if ((options.verbose ?? 0) >= 1) write(`${style.dim(`phase> ${sanitizeTerminalText(name)} completed`)}\n`);
+      if (verbosity() >= 1) write(`${style.dim(`phase> ${sanitizeTerminalText(name)} completed`)}\n`);
     },
     onUsage(usage) {
       const report = cost(usage);
       spent += report.dollars;
-      if ((options.verbose ?? 0) >= 1) {
+      if (verbosity() >= 1) {
         write(`${style.dim(`usage> ${report.prompt} prompt tokens (${report.cached} cached), ${report.output} output; local API cost $${report.dollars.toFixed(6)}; session $${spent.toFixed(6)} (excludes hardware)`)}\n`);
       }
     },
     onToolStart(call) {
-      if ((options.verbose ?? 0) >= 1) {
+      if (verbosity() >= 1) {
         write(`\n${style.yellow(`tool> ${sanitizeTerminalText(call.name)} (${sanitizeTerminalText(call.id)}) input: ${JSON.stringify(call.input)}`)}\n`);
       }
     },
     onToolEnd(call, result) {
-      if (options.verbose === 2) {
+      if (verbosity() === 2) {
         write(`${style.blue(`tool> ${sanitizeTerminalText(call.name)} (${sanitizeTerminalText(call.id)}) ${result.is_error ? 'error' : 'result'}: ${JSON.stringify(result.content)}`)}\n`);
       }
     },

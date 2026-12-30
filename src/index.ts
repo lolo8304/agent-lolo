@@ -1,3 +1,7 @@
+import { preloadOllama } from './features/ollama/preload.ts';
+import ansiEscapes from 'ansi-escapes';
+import { createOllamaDiagnostics } from './features/ollama/diagnostics.ts';
+import { pickModel, saveDefaultModel } from './features/models/index.ts';
 import { loadConfiguration } from './features/home/config.ts';
 import { inputAction } from './features/terminal-input/index.ts';
 import type { Key } from 'node:readline';
@@ -6,12 +10,12 @@ import { formatSession } from './features/sessions/presentation.ts';
 import type Anthropic from '@anthropic-ai/sdk';
 import { sessionPrompt, pickSession } from './features/sessions/picker.ts';
 import { cliOptions, HELP } from './features/sessions/cli.ts';
-import { Session, listSessions, recoverHistory, cleanSessions } from './features/sessions/index.ts';
+import { Session, listSessions, recoverHistory, cleanSessions, deleteSession } from './features/sessions/index.ts';
 import { initializeHome } from './features/home/index.ts';
 import { createInterface } from 'node:readline/promises';
 import { stdin, stdout } from 'node:process';
 import { Agent } from './agent.ts';
-import { verifyOllama } from './features/ollama/index.ts';
+import { verifyOllama, listOllamaModels } from './features/ollama/index.ts';
 import { GUARD_RAILS_OFF_WARNING } from './features/guard-rails/warning.ts';
 import { createContextFeature, parseContextStrategy } from './features/context/index.ts';
 import { createConsoleFeature } from './features/console/index.ts';
@@ -28,13 +32,14 @@ if (options.help) { stdout.write(HELP); process.exit(0); }
 const home = await initializeHome();
 process.env.HARNESS_HOME = home.directory;
 const configuration = await loadConfiguration(home.directory);
-const configuredModel = process.env.MODEL ?? 'qwen3.5:9b';
-const MODEL = options.model ?? configuredModel;
+let configuredModel = process.env.MODEL ?? 'qwen3.5:9b';
+let MODEL = options.model ?? configuredModel;
 const GUARD_RAILS = parseGuardRailsMode(options['guard-rails'] ?? process.env.GUARD_RAILS);
 // In-memory environment only: nested helpers inherit the effective run configuration.
 if (options.model !== undefined) process.env.MODEL = MODEL;
 if (options['guard-rails'] !== undefined) process.env.GUARD_RAILS = GUARD_RAILS;
-const consoleFeature = createConsoleFeature({ verbose: options.verbose ? Math.min(2, options.verbose.length) : Number(process.env.VERBOSE ?? 0) });
+let verbosity = options.verbose ? Math.min(2, options.verbose.length) : Math.min(2, Math.max(0, Math.trunc(Number(process.env.VERBOSE) || 0)));
+const consoleFeature = createConsoleFeature({ verbose: () => verbosity });
 for (const path of configuration.loaded) consoleFeature.write(`Loaded configuration: ${path}`);
 consoleFeature.write(`Create or edit ${configuration.project} for your own project settings if needed.`);
 if (home.created) consoleFeature.write(`Created harness directory: ${home.directory}`);
@@ -94,10 +99,46 @@ const guardRails = createGuardRailsFeature({
     return parseGateDecision(answer);
   },
 });
+let preloadModel: string | undefined;
+let preloadRequest: Promise<void> | undefined;
+let preloadController: AbortController | undefined;
+let preloading = false;
+let preloadFailure: unknown;
+const beginPreload = (model: string): Promise<void> => {
+  if (preloadModel === model && preloadRequest) return preloadRequest;
+  preloadController?.abort();
+  const controller = preloadController = new AbortController();
+  preloadModel = model;
+  preloading = true;
+  if (verbosity >= 1) consoleFeature.write(`preload> Loading ${model} in the background (keep_alive=-1).`);
+  const request = preloadRequest = preloadOllama(process.env.OLLAMA_BASE_URL ?? 'http://localhost:11434', model, fetch, AbortSignal.any([shutdown.signal, controller.signal]));
+  void request.then(() => {
+    if (preloadController === controller) preloading = false;
+  }, error => {
+    if (controller.signal.aborted || shutdown.signal.aborted || preloadController !== controller) return;
+    preloading = false;
+    preloadFailure = error;
+    stop(1);
+  });
+  return request;
+};
+const diagnostics = createOllamaDiagnostics({
+  baseURL: process.env.OLLAMA_BASE_URL ?? 'http://localhost:11434',
+  verbosity: () => verbosity,
+  preloadPending: model => model === preloadModel && preloading,
+  streaming: options.streaming ?? false,
+  write: message => {
+    if (stdout.isTTY) stdout.write(ansiEscapes.cursorTo(0) + ansiEscapes.eraseLine);
+    consoleFeature.write(message);
+  },
+  signal: shutdown.signal,
+});
 const makeAgent = (initialMessages: readonly Anthropic.MessageParam[]) => new Agent({
   initialMessages,
+  ready: beginPreload(MODEL),
   signal: shutdown.signal,
   streaming: options.streaming ?? false,
+  guidance: { snapshot: session.data.guidance, onChange: snapshot => { session.data.guidance = snapshot; } },
   onHistoryChange: messages => session.save(messages),
   model: MODEL,
   phases: process.env.PHASES !== '0',
@@ -110,15 +151,47 @@ const makeAgent = (initialMessages: readonly Anthropic.MessageParam[]) => new Ag
     strategy: parseContextStrategy(process.env.CONTEXT_STRATEGY),
     compactAt: Number(process.env.COMPACT_AT ?? 90_000),
     maxResult: Number(process.env.MAX_RESULT ?? 12_000),
-  }), guardRails, consoleFeature, ...(options.streaming ? [createThinkingFeature()] : [])],
+  }), guardRails, consoleFeature, diagnostics, ...(options.streaming ? [createThinkingFeature()] : [])],
 });
 let agent = makeAgent(initialMessages);
-consoleFeature.write(`Local agent: ${MODEL}. Type /exit or press Ctrl+D / Ctrl+C to quit. Shift+Enter: newline. Option+L: sessions.`);
+consoleFeature.write(`Local agent: ${MODEL}. Type /exit or press Ctrl+D / Ctrl+C to quit. Shift+Enter: newline. Option+L: sessions. Option+M / Ctrl+M: models. Option+V: verbosity.`);
+const chooseModel = async () => {
+  try {
+    const baseURL = process.env.OLLAMA_BASE_URL ?? 'http://localhost:11434';
+    const models = await listOllamaModels(baseURL, fetch, shutdown.signal);
+    if (!models.length) { consoleFeature.error('No local models are installed in Ollama.'); return; }
+    const selected = await pickModel(models, MODEL, stdin, stdout, { signal: shutdown.signal, onInterrupt: interrupt });
+    if (!selected || shutdown.signal.aborted) return;
+    await verifyOllama(baseURL, selected, fetch, shutdown.signal);
+    const path = await saveDefaultModel(selected, home.directory);
+    const history = agent.messages;
+    MODEL = selected;
+    configuredModel = selected;
+    process.env.MODEL = selected;
+    session.data.model = selected;
+    await session.save(history);
+    agent = makeAgent(history);
+    consoleFeature.write(`Model: ${selected}. Saved default to ${path}. Environment/project MODEL overrides still take precedence on future starts.`);
+  } catch (error) {
+    if (!shutdown.signal.aborted) consoleFeature.error(error instanceof Error ? error.message : String(error));
+  }
+};
 try {
   while (!shutdown.signal.aborted) {
     let ask: string;
     try {
-      const prompt = await sessionPrompt(terminal, stdin, async () => pickSession(await listSessions(), stdin, stdout, { signal: shutdown.signal, onInterrupt: interrupt }), shutdown.signal);
+      const prompt = await sessionPrompt(terminal, stdin, async () => pickSession(await listSessions(), stdin, stdout, {
+        signal: shutdown.signal, onInterrupt: interrupt, currentId: session.data.id,
+        onDelete: async id => {
+          // Enter in the modal just granted fresh, one-time confirmation for this ID.
+          const deleted = await deleteSession(id, async () => true);
+          if (deleted && id === session.data.id) {
+            session = await Session.open({ model: configuredModel });
+            agent = makeAgent([]);
+          }
+          return deleted;
+        },
+      }), shutdown.signal, chooseModel, { get: () => verbosity, toggle: () => { verbosity = (verbosity + 1) % 3; } });
       if (prompt.exit) { if (prompt.interrupted) interrupt(); break; }
       if (prompt.session) {
         session = await Session.open({ id: prompt.session, model: configuredModel });
@@ -146,6 +219,7 @@ try {
     }
   }
 } finally {
+  if (!shutdown.signal.aborted) shutdown.abort(new DOMException('Session closed', 'AbortError'));
   process.removeListener('SIGINT', interrupt);
   process.removeListener('SIGTERM', terminate);
   stdin.removeListener('keypress', interruptKey);
@@ -154,4 +228,5 @@ try {
   if (stdin.isTTY) stdin.setRawMode(originalRaw);
   stdin.pause();
   if (shutdown.signal.aborted) stdin.destroy();
+  if (preloadFailure) consoleFeature.error(preloadFailure instanceof Error ? preloadFailure.message : String(preloadFailure));
 }

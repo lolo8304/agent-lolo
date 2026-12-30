@@ -13,3 +13,9 @@ test('requires a running local endpoint and an installed model, accepting implic
   await assert.rejects(verifyOllama('http://localhost:11434', 'qwen', (async () => { throw new Error('offline'); }) as typeof fetch), /unavailable/);
   await assert.rejects(verifyOllama('http://localhost:11434', 'qwen', (async () => new Response('not json')) as typeof fetch), /invalid model list/);
 });
+
+test('lists installed local models from the tags API, deduplicates names and preserves size', async () => {
+  const { listOllamaModels } = await import('../../../src/features/ollama/index.ts');
+  assert.deepEqual(await listOllamaModels('http://localhost:11434', reply({ models: [{ name: 'z:9b', size: 123 }, { model: 'a:latest' }, { name: 'z:9b', size: 123 }] })), [{ name: 'a:latest' }, { name: 'z:9b', size: 123 }]);
+  await assert.rejects(listOllamaModels('http://localhost:11434', reply({ models: [{ name: '\u001b[2Jbad' }] })), /invalid model list/);
+});

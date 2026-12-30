@@ -15,6 +15,7 @@ test('CLI sends a prompt to the configured endpoint and exits', { timeout: 10000
       response.end(JSON.stringify({ models: [{ name: 'cli-test' }] }));
       return;
     }
+    if (request.url === '/api/generate') { request.resume(); response.end(JSON.stringify({ done: true })); return; }
     let body = '';
     for await (const chunk of request) body += chunk;
     response.setHeader('content-type', 'application/json');
@@ -26,7 +27,7 @@ test('CLI sends a prompt to the configured endpoint and exits', { timeout: 10000
   const directory = await mkdtemp(join(tmpdir(), 'agent-cli-'));
   const child = spawn(process.execPath, [fileURLToPath(new URL('../src/index.ts', import.meta.url))], {
     cwd: directory,
-    env: { ...process.env, HARNESS_HOME: join(directory, '.harness'), MODEL: 'cli-test', OLLAMA_BASE_URL: `http://127.0.0.1:${address.port}` },
+    env: { ...process.env, HARNESS_HOME: join(directory, '.harness'), MODEL: 'cli-test', VERBOSE: '0', OLLAMA_BASE_URL: `http://127.0.0.1:${address.port}` },
     stdio: ['pipe', 'pipe', 'pipe'],
   });
   let output = '';

@@ -28,9 +28,13 @@ The security skill supports JavaScript/TypeScript, but its current reference set
 | Console/Markdown | `src/features/console/` | Sanitize before parsing and at the final writer; preserve only supported styles |
 | Guard rails | `src/features/guard-rails/` | Use the common approval gate; retain mandatory one-time delete approval |
 | File access | `src/features/file-access/` | Check lexical, canonical and opened targets; prompt for protected access in guarded modes |
+| Project guidance | `src/features/guidance/` | One hashed session snapshot; update on changed content at new turns; use protected-file checks; keep raw messages clean |
+| Shared picker/models | `src/features/picker/`, `src/features/models/` | Fixed trusted controls, sanitized labels, active dots, fresh delete confirmation, explicit-only default persistence |
 | Context | `src/features/context/` | Support none/own/ollama, avoid unsupported provider claims, preserve raw history |
 | Phases | `src/features/phases/` | Fork context and console state; share session authorization and root budgets |
 | Authentication | `src/features/authentication/` | Browser/exec-plugin flows; private credential files; no tokens in agent-visible output |
+| Ollama diagnostics | `src/features/ollama/diagnostics.ts` | Verbose-only, first-call observations; bounded concurrent local probe; never infer an unmeasured cause or delay inference |
+| Model preload | `src/features/ollama/preload.ts` | Empty local generation, keep_alive=-1, shared cancellable readiness, responsive prompt, no duplicate warmups or sessions |
 | Ollama preflight | `src/features/ollama/` | Fail clearly if local service/model is absent; never silently download or switch providers |
 | Model recovery | `src/features/model-recovery/` | Retry only recognized failed model responses, count attempts, never replay completed tools |
 | XML validation | `src/features/xml-validation/` | Optional, default false, lazy loading; outgoing XML checks cannot inspect Ollama's internal output |
@@ -66,3 +70,7 @@ Use local fixtures for files, links, child processes and kubeconfig. Mock remote
 Approval gates are application controls, not a filesystem/process sandbox. Arbitrary shell programs, Git hooks and configured login plugins execute with the user's privileges. Shell deletion detection is conservative pattern recognition, not proof that an arbitrary program cannot delete files. Off mode deliberately permits protected-file access; explicit sensitive-file approval can also expose secrets to the local model. Tokens are stored privately on disk as requested, not in an encrypted vault. Never weaken these disclosures when documenting new harnesses.
 
 CLI model/guard overrides must outrank process environment, project config and home defaults without changing files or saving flag values as session settings. Test all guard modes against conflicting environment settings, protected reads and mandatory deletion approval; test model preflight and next-run fallback.
+
+Model-picker choices explicitly persist MODEL in the home env file and current session; CLI flags stay ephemeral. Preserve draft/history when changing models. Deleting an active session must reset its Agent so later checkpoints cannot resurrect it. Guidance snapshots are session context, not synthetic Q&A messages; never let guidance create an early saved session or override authorization.
+
+Option+V changes only process-local verbosity; use a shared getter for console/phase features and render the matching prompt label. Preserve draft and continuation lines, and never intercept this shortcut during approvals or write it into config/session data.

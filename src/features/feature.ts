@@ -13,7 +13,7 @@ export type ToolCall = Pick<Anthropic.ToolUseBlock, 'id' | 'name' | 'input'> & {
 /** Optional policy and presentation hooks. */
 export interface HarnessFeature {
   readonly name: string;
-  onModelStart?(): void | Promise<void>;
+  onModelStart?(request?: ModelRequest): void | Promise<void>;
   onModelFirstToken?(): void;
   onModelEnd?(): void | Promise<void>;
   onModelRetry?(attempt: number, maxRetries: number): void | Promise<void>;

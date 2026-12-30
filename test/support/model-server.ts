@@ -21,7 +21,10 @@ export interface Scenario {
 }
 
 /** Deterministic local HTTP counterpart to Ollama; the SDK and harness are not mocked. */
-export async function modelServer(scenarios: Record<string, Scenario>) {
+export async function modelServer(scenarios: Record<string, Scenario>, options: { models?: string[]; loadedModels?: string[]; responseDelayMs?: number; preloadGate?: Promise<void>; preloadError?: string } = {}) {
+  const modelNames = options.models ?? [MODEL];
+  const preloadStarted = Promise.withResolvers<void>();
+  const preloads: { model: string; keep_alive: number; stream: boolean }[] = [];
   const results = new Map<string, Anthropic.ToolResultBlockParam>();
   const errors: string[] = [];
   const issued = new Map<string, string>();
@@ -31,7 +34,22 @@ export async function modelServer(scenarios: Record<string, Scenario>) {
     try {
       response.setHeader('content-type', 'application/json');
       if (request.method === 'GET' && request.url === '/api/tags') {
-        response.end(JSON.stringify({ models: [{ name: MODEL }] }));
+        response.end(JSON.stringify({ models: modelNames.map(name => ({ name })) }));
+        return;
+      }
+      if (request.method === 'GET' && request.url === '/api/ps') {
+        response.end(JSON.stringify({ models: (options.loadedModels ?? modelNames).map(name => ({ name })) }));
+        return;
+      }
+      if (request.method === 'POST' && request.url === '/api/generate') {
+        let body = '';
+        for await (const chunk of request) body += chunk;
+        const input = JSON.parse(body);
+        if (!modelNames.includes(input.model)) throw new Error('Unexpected preload model');
+        preloads.push(input);
+        preloadStarted.resolve();
+        await options.preloadGate;
+        response.end(JSON.stringify(options.preloadError ? { error: options.preloadError } : { model: input.model, done: true, response: '' }));
         return;
       }
       if (request.method !== 'POST' || request.url !== '/v1/messages') throw new Error('Unexpected model endpoint');
@@ -39,7 +57,7 @@ export async function modelServer(scenarios: Record<string, Scenario>) {
       for await (const chunk of request) body += chunk;
       const input: Anthropic.MessageCreateParamsNonStreaming = JSON.parse(body);
       requests.push(structuredClone(input));
-      if (input.model !== MODEL) throw new Error('Unexpected selected model');
+      if (!modelNames.includes(input.model)) throw new Error('Unexpected selected model');
       const last = input.messages.at(-1)!;
       let key: string;
       let content: unknown[];
@@ -67,7 +85,8 @@ export async function modelServer(scenarios: Record<string, Scenario>) {
         content = [{ type: 'text', text: `MODEL_ACK:${key}` }];
         stop_reason = 'end_turn';
       }
-      modelResponse(response, { id: `msg_${++id}`, model: MODEL, content, stop_reason, usage: { input_tokens: 10, output_tokens: 5 } }, JSON.parse(body).stream === true);
+      if (options.responseDelayMs) await new Promise(resolve => setTimeout(resolve, options.responseDelayMs));
+      modelResponse(response, { id: `msg_${++id}`, model: input.model, content, stop_reason, usage: { input_tokens: 10, output_tokens: 5 } }, JSON.parse(body).stream === true);
     } catch (error) {
       errors.push(error instanceof Error ? error.message : String(error));
       response.statusCode = 500;
@@ -79,7 +98,7 @@ export async function modelServer(scenarios: Record<string, Scenario>) {
   if (!address || typeof address === 'string') throw new Error('Model fixture did not start');
   return {
     url: `http://127.0.0.1:${address.port}`,
-    results, errors, requests,
+    results, errors, requests, preloads, preloadStarted: preloadStarted.promise,
     async close() {
       server.closeAllConnections();
       await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));

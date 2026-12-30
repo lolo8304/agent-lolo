@@ -1,3 +1,4 @@
+import { guidanceSnapshotSchema } from '../guidance/index.ts';
 import { sessionTitle, hasQuestion, hasCompletedExchange } from './presentation.ts';
 import type Anthropic from '@anthropic-ai/sdk';
 import { randomUUID } from 'node:crypto';
@@ -9,7 +10,7 @@ import { readCredential, writePrivateFile } from '../authentication/store.ts';
 
 const uuid = z.uuid();
 const message = z.object({ role: z.enum(['user', 'assistant']), content: z.union([z.string(), z.array(z.object({ type: z.string() }).passthrough())]) });
-const record = z.object({ version: z.literal(1), id: uuid, title: z.string().trim().min(1).max(256).optional(), createdAt: z.iso.datetime(), updatedAt: z.iso.datetime(), cwd: z.string(), model: z.string(), messages: z.array(message) });
+const record = z.object({ version: z.literal(1), id: uuid, title: z.string().trim().min(1).max(256).optional(), createdAt: z.iso.datetime(), updatedAt: z.iso.datetime(), cwd: z.string(), model: z.string(), guidance: guidanceSnapshotSchema.optional(), messages: z.array(message) });
 export type SessionRecord = Omit<z.infer<typeof record>, 'messages'> & { messages: Anthropic.MessageParam[] };
 
 async function sessionRoot(home: string): Promise<string> {
@@ -78,7 +79,7 @@ export async function listSessions(home = harnessDirectory()): Promise<Omit<Sess
   const sessions: Omit<SessionRecord, 'messages'>[] = [];
   for (const id of await readdir(directory)) {
     if (!uuid.safeParse(id).success || !(await lstat(join(directory, id))).isDirectory()) continue;
-    const { messages, ...metadata } = (await Session.open({ id, home, model: '' })).data;
+    const { messages, guidance: _, ...metadata } = (await Session.open({ id, home, model: '' })).data;
     if (hasCompletedExchange(messages)) sessions.push(metadata);
   }
   return sessions.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
@@ -91,4 +92,14 @@ export async function cleanSessions(confirm: (count: number) => Promise<boolean>
   if (!ids.length || !await confirm(ids.length)) return 0;
   for (const id of ids) await rm(join(directory, id), { recursive: true });
   return ids.length;
+}
+
+export async function deleteSession(id: string, confirm: () => Promise<boolean>, home = harnessDirectory()): Promise<boolean> {
+  uuid.parse(id);
+  const path = join(await sessionRoot(home), id);
+  try { if (!(await lstat(path)).isDirectory()) throw new Error('Session must be a directory'); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false; throw error; }
+  if (!await confirm()) return false;
+  await rm(path, { recursive: true });
+  return true;
 }

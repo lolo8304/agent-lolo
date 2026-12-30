@@ -167,7 +167,6 @@ test('lead and phase workers receive project guidance once without adding it to 
       assert.equal((JSON.stringify(request.system).match(/PROJECT_GUIDANCE_SENTINEL/g) ?? []).length, 1);
       assert.doesNotMatch(JSON.stringify(request.messages), /PROJECT_GUIDANCE_SENTINEL/);
       if (++calls === 1) {
-        await writeFile(join(directory, 'agent.md'), 'Changed after the agent loaded its guidance');
         return response([{ type: 'tool_use', id: 'guide-phase', name: 'run_phase', input: { name: 'Verify', brief: 'Check the project' } }], 'tool_use');
       }
       if (calls === 2) assert.equal(request.messages.length, 1, 'phase history remains fresh');
@@ -177,4 +176,18 @@ test('lead and phase workers receive project guidance once without adding it to 
     assert.equal(calls, 3);
     assert.doesNotMatch(JSON.stringify(agent.messages), /PROJECT_GUIDANCE_SENTINEL/);
   } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test('default library transport preloads its model once before sending conversation requests', async () => {
+  const { modelServer, MODEL } = await import('./support/model-server.ts');
+  const fixture = await modelServer({ hello: {} });
+  try {
+    const agent = new Agent({ model: MODEL, baseURL: fixture.url, tools: [], phases: false, contextStrategy: 'none' });
+    await agent.runAgent('hello');
+    await agent.runAgent('hello');
+    assert.equal(fixture.preloads.length, 1);
+    assert.equal(fixture.preloads[0].keep_alive, -1);
+    assert.equal(fixture.requests.length, 2);
+    assert.deepEqual(fixture.errors, []);
+  } finally { await fixture.close(); }
 });

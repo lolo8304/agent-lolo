@@ -4,13 +4,15 @@ import { emitKeypressEvents, type Key } from 'node:readline';
 import type { ReadStream } from 'node:tty';
 
 /** Parse complete packets before Node's legacy decoder can split extended key codes. */
-export function inputAction(data: string): 'ignore' | 'newline' | 'picker' | 'submit' | 'exit' | 'interrupt' | 'edit' {
+export function inputAction(data: string): 'ignore' | 'newline' | 'picker' | 'submit' | 'exit' | 'interrupt' | 'model' | 'verbosity' | 'edit' {
   if (isKeyRelease(data)) return 'ignore';
   if (matchesKey(data, 'ctrl+c') || matchesKey(data, 'super+c') || parseKey(data) === 'ctrl+c' || parseKey(data) === 'super+c') return 'interrupt';
   if (matchesKey(data, 'ctrl+d') || parseKey(data) === 'ctrl+d') return 'exit';
   if (data === '\n' || data === '\u001b\r' || matchesKey(data, 'shift+enter') || matchesKey(data, 'alt+enter') || data === '\u001b[13;2~') return 'newline';
+  if (data === '√' || matchesKey(data, 'alt+v')) return 'verbosity';
   if (data === '¬' || matchesKey(data, 'alt+l')) return 'picker';
   if (matchesKey(data, 'enter') || parseKey(data) === 'enter') return 'submit';
+  if (data === 'µ' || matchesKey(data, 'alt+m') || matchesKey(data, 'ctrl+m') || parseKey(data) === 'ctrl+m') return 'model';
   return 'edit';
 }
 
