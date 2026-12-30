@@ -96,7 +96,9 @@ export class AgentHarness {
           messages: this.messages,
         };
         for (const feature of this.options.features ?? []) {
-          request = await feature.beforeModelRequest?.(request, callModel) ?? request;
+          request = await feature.beforeModelRequest?.(request, callModel, async addition => {
+            for (const observer of this.options.features ?? []) await observer.onContextAdded?.(addition);
+          }) ?? request;
         }
         const response = await callModel(request);
         this.messages.push({ role: 'assistant', content: response.content });

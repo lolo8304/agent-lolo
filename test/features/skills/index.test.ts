@@ -21,6 +21,15 @@ test('built-in TypeScript skills match tasks and explicit names without changing
       ['Test the code', 'typescript-test', 'sequential'],
       ['Run the code', 'typescript-run', 'npm start'],
       ['Use $typescript-test', 'typescript-test', 'sequential'],
+      ['Investigate a bug', 'systematic-debugging', 'Root cause investigation'],
+      ['Fix unexpected behavior', 'systematic-debugging', 'One hypothesis'],
+      ['The build is failing', 'systematic-debugging', 'regression test'],
+      ['Use $systematic-debugging', 'systematic-debugging', 'Pattern analysis'],
+      ['Use skill-systematic-debugging.md', 'systematic-debugging', 'sequential'],
+      ['Separate classes so the code is testable', 'typescript-testable-design', 'Dependency boundaries'],
+      ['Implement a TypeScript service', 'typescript-testable-design', 'setInterval'],
+      ['Write deterministic tests', 'typescript-testable-design', 'no real elapsed time'],
+      ['Use $typescript-testable-design', 'typescript-testable-design', 'Arrange'],
     ]) {
       const original = request(prompt);
       const before = structuredClone(original);
@@ -45,7 +54,7 @@ test('repository skills override built-ins, refresh on manual turns, and preserv
     const original = request('Test the code');
     const first = await feature.beforeModelRequest!(original, noModel);
     assert.match(JSON.stringify(first.messages), /CUSTOM_FIRST/);
-    assert.doesNotMatch(JSON.stringify(first.messages), /npm run test:coverage/);
+    assert.doesNotMatch(JSON.stringify(first.messages), /# Test TypeScript code sequentially/);
     await writeFile(path, skill('test', 'CUSTOM_SECOND'));
     const assistant: ModelRequest['messages'][number] = { role: 'assistant', content: [{ type: 'tool_use', id: 'one', name: 'calculate', input: {} }] };
     const results: ModelRequest['messages'][number] = { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'one', content: '5' }] };

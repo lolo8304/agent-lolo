@@ -11,3 +11,5 @@ For a demonstrated bug, reproduce it with a failing regression test before the f
 Use strict, maintainable TypeScript compatible with the configured runtime. In native Node.js 26 type-stripping projects, use ES modules, explicit type-only imports and erasable syntax. Reuse existing helpers rather than duplicating execution or policy logic. Never weaken selected guard rails to make code work.
 
 Verify changes with the project's type check and appropriate focused tests, running commands sequentially. Finish required coverage or build checks and report the actual results and remaining limitations.
+
+Always run TypeScript test or start commands as managed background tasks with stdout and stderr piped into captured output. Allow at most 20 seconds from launch; if still running, kill the supervised process and its tracked children, collect output, confirm termination and report the timeout. Run one command at a time. Use supervisor deadlines rather than sleeps/intervals in application or test code, and report missing supervision capabilities instead of launching an untracked bare `&` process.

@@ -11,3 +11,5 @@ Run the existing check script, such as npm run check, and wait for completion. I
 Node.js 26 native type stripping does not require a build artifact. In such projects, tsc --noEmit is validation, not an emitted build. Explain when no build script exists instead of claiming that compilation produced JavaScript. For projects that emit code, verify the configured output location and entry point without deleting existing output unless freshly authorized.
 
 Do not treat a successful type check as proof that runtime behavior or tests pass. Run the relevant tests sequentially when needed by the request.
+
+If this workflow runs a TypeScript test or start command, always launch it as a managed background task with stdout and stderr piped into captured output. Set a 20-second deadline from launch; kill the supervised process and its tracked children if still running, collect output and confirm termination before the next command. Report a timeout rather than a pass. Do not leave untracked bare `&` processes or claim cleanup the supervisor cannot guarantee.

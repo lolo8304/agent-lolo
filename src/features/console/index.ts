@@ -26,6 +26,12 @@ export function createConsoleFeature(options: {
   let spent = 0;
   return {
     name: 'console',
+    onContextAdded(addition) {
+      if (verbosity() >= 1) {
+        const path = sanitizeTerminalText(addition.path).replace(/[\n\t]/g, ' ');
+        write(`${style.yellow(`context> ${addition.change} ${addition.kind === 'guidance' ? 'agent.md' : 'skill'}: ${path}`)}\n`);
+      }
+    },
     onModelRetry(attempt, maxRetries) {
       writeError(`${style.yellow(`retry> Ollama returned malformed tool-call XML; regenerating response (${attempt}/${maxRetries}). Completed tools are not rerun.`)}\n`);
     },

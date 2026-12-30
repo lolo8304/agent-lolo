@@ -10,6 +10,13 @@ export type ModelCall = (request: ModelRequest) => Promise<Anthropic.Message>;
 
 export type ToolCall = Pick<Anthropic.ToolUseBlock, 'id' | 'name' | 'input'> & { alwaysConfirm?: boolean; fileAccess?: readonly FileAccessRequest[] };
 
+export interface ContextAddition {
+  kind: 'guidance' | 'skill';
+  path: string;
+  change: 'added' | 'updated';
+}
+export type NotifyContextAdded = (addition: ContextAddition) => Promise<void>;
+
 /** Optional policy and presentation hooks. */
 export interface HarnessFeature {
   readonly name: string;
@@ -20,7 +27,8 @@ export interface HarnessFeature {
   fork?(phaseName: string): HarnessFeature;
   onPhaseStart?(name: string): void | Promise<void>;
   onPhaseEnd?(name: string, note: string): void | Promise<void>;
-  beforeModelRequest?(request: ModelRequest, callModel: ModelCall): ModelRequest | Promise<ModelRequest>;
+  onContextAdded?(addition: ContextAddition): void | Promise<void>;
+  beforeModelRequest?(request: ModelRequest, callModel: ModelCall, notifyContextAdded?: NotifyContextAdded): ModelRequest | Promise<ModelRequest>;
   transformToolResult?(result: Anthropic.ToolResultBlockParam): Anthropic.ToolResultBlockParam | Promise<Anthropic.ToolResultBlockParam>;
   onUsage?(usage: Anthropic.Usage): void | Promise<void>;
   authorizeFile?(access: FileAccessRequest, call: ToolCall): boolean | Promise<boolean>;

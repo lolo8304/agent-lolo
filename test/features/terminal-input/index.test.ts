@@ -30,3 +30,9 @@ test('Option+V cycles verbosity for legacy, composed macOS and extended packets'
   for (const packet of ['\u001bv', '√', '\u001b[118;3u']) assert.equal(inputAction(packet), 'verbosity');
   assert.equal(inputAction('\u0016'), 'edit', 'Ctrl+V retains its existing meaning');
 });
+
+test('complete bracketed pastes are classified before embedded controls or shortcut keys', () => {
+  for (const content of ['one line', 'first\nsecond', 'one\r\ntwo', '\u0003¬µ√']) {
+    assert.equal(inputAction(`\u001b[200~${content}\u001b[201~`), 'paste');
+  }
+});

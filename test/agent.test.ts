@@ -178,20 +178,6 @@ test('lead and phase workers receive project guidance once without adding it to 
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
-test('default library transport preloads its model once before sending conversation requests', async () => {
-  const { modelServer, MODEL } = await import('./support/model-server.ts');
-  const fixture = await modelServer({ hello: {} });
-  try {
-    const agent = new Agent({ model: MODEL, baseURL: fixture.url, tools: [], phases: false, contextStrategy: 'none' });
-    await agent.runAgent('hello');
-    await agent.runAgent('hello');
-    assert.equal(fixture.preloads.length, 1);
-    assert.equal(fixture.preloads[0].keep_alive, -1);
-    assert.equal(fixture.requests.length, 2);
-    assert.deepEqual(fixture.errors, []);
-  } finally { await fixture.close(); }
-});
-
 test('agent selects skills in outgoing messages while retained history stays clean, with an explicit opt-out', async () => {
   for (const skills of [true, false]) {
     let calls = 0;

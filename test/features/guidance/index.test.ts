@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, mkdir, symlink, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createGuidanceFeature } from '../../../src/features/guidance/index.ts';
+import { createGuidanceFeature, type GuidanceSnapshot } from '../../../src/features/guidance/index.ts';
 import type { ModelRequest } from '../../../src/features/feature.ts';
 
 const request = (): ModelRequest => ({ model: 'test', max_tokens: 100, system: 'Base task instructions.', messages: [{ role: 'user', content: 'Task' }] });
@@ -69,5 +69,22 @@ test('guidance follows protected-file authorization for links and rejects oversi
     await rm(join(directory, 'agent.md'));
     await mkdir(join(directory, 'agent.md'));
     await assert.rejects(async () => createGuidanceFeature({ directory }).beforeModelRequest!(request(), noModel), /regular file/);
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test('resumed and forked guidance announces first context inclusion without rewriting unchanged snapshots', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'harness-guidance-resume-'));
+  try {
+    await writeFile(join(directory, 'agent.md'), 'Restored project rules');
+    let snapshot: GuidanceSnapshot | undefined;
+    await createGuidanceFeature({ directory, onChange: value => { snapshot = value; } }).beforeModelRequest!(request(), noModel);
+    const resumed = createGuidanceFeature({ directory, snapshot, onChange: () => assert.fail('Unchanged snapshot') });
+    const notices: string[] = [];
+    const notify = async (value: { change: string }) => { notices.push(value.change); };
+    const original = request();
+    await resumed.beforeModelRequest!(original, noModel, notify);
+    await resumed.beforeModelRequest!(original, noModel, notify);
+    await resumed.fork!('phase').beforeModelRequest!(request(), noModel, notify);
+    assert.deepEqual(notices, ['added', 'added']);
   } finally { await rm(directory, { recursive: true, force: true }); }
 });

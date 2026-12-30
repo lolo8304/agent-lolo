@@ -35,7 +35,11 @@ agent-lolo -s <uuid>
 
 **Enter** submits; **Shift+Enter** adds a newline. **Option+L** opens sessions, **Option+M** selects and saves a model, and **Option+V** cycles verbosity. Use `/exit`, Ctrl+D or Ctrl+C to quit. Extended shortcuts depend on terminal key reporting.
 
+Multiline clipboard pastes appear as `{{insert-1}}`, `{{insert-2}}`, etc. Enter expands them before sending; pasted newlines never submit the prompt. Single-line pastes stay visible, and the temporary paste store resets after each command.
+
 Configuration and saved sessions live in `$HOME/.harness` (override with `HARNESS_HOME`). Project `.harness/.env` overrides home defaults; process environment and temporary CLI flags take precedence. Sessions save after the first successful Q&A. The agent reads the current repository's `agent.md` as project guidance.
+
+Use `-v` or `-vv` for yellow notices when skills or `agent.md` are added or updated in context.
 
 ## Approvals
 
@@ -45,7 +49,7 @@ Deletion operations and recognized shell deletion commands always require fresh 
 
 Set `MAX_TOOL_ROUNDS=10` in your `.env` to cap tool batches per question. Reaching the limit pauses with conversation and tool results preserved; send a new prompt to continue.
 
-TypeScript skills for setup, writing, building, sequential CLI testing and running are selected at each new prompt. Add repository overrides in `skills/skill-*.md`, or name a skill explicitly, such as `$typescript-test`. See the [skill format and selection rules](skills.md#runtime-markdown-skills). Set `SKILLS=0` to disable automatic loading.
+Skills for TypeScript setup, writing, building, sequential CLI testing, running, testable code design and systematic debugging are selected at each new prompt. Add repository overrides in `skills/skill-*.md`, or name a skill explicitly, such as `$typescript-testable-design` or `$systematic-debugging`. See the [skill format and selection rules](skills.md#runtime-markdown-skills). Set `SKILLS=0` to disable automatic loading.
 
 ## Development and documentation
 
@@ -54,6 +58,8 @@ npm run check
 npm test
 npm run test:coverage
 ```
+
+Unit tests reject real timers and known external-input APIs throughout executed calls, including nested methods. Use injected fixed results or mocked timers; controlled adapter fixtures belong in `*.integration.test.ts` and run with `npm run test:integration`.
 
 - [Detailed README](readme-detailed.md): full configuration, sessions, shortcuts, tools, authentication and security boundaries.
 - [Architecture](agent.md), [extension workflows](skills.md), and [contributor instructions](AGENTS.md).

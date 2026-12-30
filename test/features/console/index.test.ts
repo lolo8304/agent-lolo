@@ -140,3 +140,22 @@ test('live verbosity changes update parent and phase loggers without rebuilding 
   await phase.onToolEnd?.(call, result);
   assert.equal(output, previous);
 });
+
+test('context notices follow live verbosity, sanitize paths and use the phase logger', async () => {
+  let level = 0;
+  const output: string[] = [];
+  const feature = createConsoleFeature({ verbose: () => level, color: true, write: text => output.push(text) });
+  const notice = { kind: 'skill' as const, path: '/repo/skills/skill-probe.md\u001b]52;c;SECRET\u0007\nspoof', change: 'added' as const };
+  await feature.onContextAdded?.(notice);
+  assert.equal(output.length, 0);
+  level = 1;
+  await feature.onContextAdded?.(notice);
+  assert.match(output[0], /\u001b\[33mcontext> added skill:/);
+  assert.doesNotMatch(output[0], /SECRET|\u001b\]52|\.md\nspoof/);
+  level = 2;
+  await feature.fork!('worker').onContextAdded?.({ kind: 'guidance', path: '/repo/agent.md', change: 'updated' });
+  assert.match(output[1], /  │ .*context> updated agent\.md:/);
+  const plain: string[] = [];
+  await createConsoleFeature({ verbose: 1, color: false, write: text => plain.push(text) }).onContextAdded?.(notice);
+  assert.doesNotMatch(plain[0], /\u001b/);
+});

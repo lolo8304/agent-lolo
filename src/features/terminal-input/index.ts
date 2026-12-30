@@ -4,7 +4,8 @@ import { emitKeypressEvents, type Key } from 'node:readline';
 import type { ReadStream } from 'node:tty';
 
 /** Parse complete packets before Node's legacy decoder can split extended key codes. */
-export function inputAction(data: string): 'ignore' | 'newline' | 'picker' | 'submit' | 'exit' | 'interrupt' | 'model' | 'verbosity' | 'edit' {
+export function inputAction(data: string): 'ignore' | 'newline' | 'picker' | 'submit' | 'exit' | 'interrupt' | 'model' | 'verbosity' | 'edit' | 'paste' {
+  if (data.startsWith('\u001b[200~') && data.endsWith('\u001b[201~')) return 'paste';
   if (isKeyRelease(data)) return 'ignore';
   if (matchesKey(data, 'ctrl+c') || matchesKey(data, 'super+c') || parseKey(data) === 'ctrl+c' || parseKey(data) === 'super+c') return 'interrupt';
   if (matchesKey(data, 'ctrl+d') || parseKey(data) === 'ctrl+d') return 'exit';

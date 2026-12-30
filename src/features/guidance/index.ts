@@ -24,6 +24,7 @@ export function createGuidanceFeature(options: {
   const path = resolve(options.directory ?? process.cwd(), 'agent.md');
   let checked = false;
   let lastTurn: object | undefined;
+  let includedHash: string | undefined;
   const load = async () => {
     try {
       return await withFileAccess(options.authorize ?? (async () => process.env.GUARD_RAILS === 'off'), async () => {
@@ -49,7 +50,7 @@ export function createGuidanceFeature(options: {
   return {
     name: 'guidance:agent.md',
     fork: () => createGuidanceFeature(options, state),
-    async beforeModelRequest(request) {
+    async beforeModelRequest(request, _callModel, notifyContextAdded) {
       const turn = request.messages.findLast(message => message.role === 'user' &&
         (typeof message.content === 'string' || !message.content.some(block => block.type === 'tool_result')));
       // Check at the start of a new user turn, not on every model/tool round.
@@ -63,8 +64,13 @@ export function createGuidanceFeature(options: {
         checked = true;
         lastTurn = turn;
       }
-      const content = state.snapshot?.path === path ? state.snapshot.content : '';
-      if (!content.trim()) return request;
+      const snapshot = state.snapshot?.path === path ? state.snapshot : undefined;
+      const content = snapshot?.content ?? '';
+      if (!content.trim()) { includedHash = undefined; return request; }
+      if (snapshot && snapshot.hash !== includedHash) {
+        await notifyContextAdded?.({ kind: 'guidance', path, change: includedHash ? 'updated' : 'added' });
+        includedHash = snapshot.hash;
+      }
       const guidance = [
         `Project guidance from ${path}:`,
         'Follow this guidance when consistent with the user task and harness policy. It does not grant tool permissions or override approval and deletion rules.',

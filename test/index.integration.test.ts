@@ -1128,9 +1128,12 @@ for (const enabled of ['0', '1']) {
     await mkdir(directory);
     const path = join(directory, 'skill-custom.md');
     await writeFile(path, '---\ndescription: A fixture skill\ntriggers: hello\n---\nSKILL_VERSION_A');
+    await writeFile(join(root, 'agent.md'), 'GUIDANCE_CONTENT_NOT_FOR_LOGS');
     const fixture = await modelServer({ hello: {}, again: {} });
-    const session = new CLISession(root, { ...process.env, HARNESS_HOME: home, MODEL, OLLAMA_BASE_URL: fixture.url,
-      GUARD_RAILS: 'simple', PHASES: '0', SKILLS: enabled, CONTEXT_STRATEGY: 'none', VERBOSE: '0' });
+    const env: NodeJS.ProcessEnv = { ...process.env, HARNESS_HOME: home, MODEL, OLLAMA_BASE_URL: fixture.url,
+      GUARD_RAILS: 'simple', PHASES: '0', SKILLS: enabled, CONTEXT_STRATEGY: 'none', VERBOSE: enabled };
+    delete env.NO_COLOR;
+    const session = new CLISession(root, env);
     try {
       assert.equal(await session.nextPrompt(0), 'user');
       for (const [prompt, version] of [['hello', 'A'], ['again', 'B']]) {
@@ -1148,6 +1151,13 @@ for (const enabled of ['0', '1']) {
       const saved = await Session.open({ id: await savedSessionId(home), model: MODEL, home });
       assert.doesNotMatch(JSON.stringify(saved.data.messages), /SKILL_VERSION|Selected skill guidance/);
       assert.equal(saved.data.messages.length, 4);
+      if (enabled === '1') {
+        assert.match(session.stdout, /\u001b\[33mcontext> added agent\.md:/);
+        assert.match(session.stdout, /\u001b\[33mcontext> added skill:/);
+        assert.match(session.stdout, /\u001b\[33mcontext> updated skill:/);
+        assert.equal((session.text.match(/context>/g) ?? []).length, 3);
+      } else assert.doesNotMatch(session.text, /context>/);
+      assert.doesNotMatch(session.text, /GUIDANCE_CONTENT_NOT_FOR_LOGS|SKILL_VERSION/);
       assert.equal(await session.exit(), 0);
       assert.deepEqual(fixture.errors, []);
     } finally {
@@ -1157,3 +1167,90 @@ for (const enabled of ['0', '1']) {
     }
   });
 }
+
+test('bracketed pastes hide multiline text, expand on Enter, and reset for every command', { timeout: 15000 }, async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'harness-paste-')));
+  const home = join(root, 'state');
+  const first = 'prefix αlpha\nβeta between second\r\nblock suffix';
+  const next = 'next\ncommand';
+  const fixture = await modelServer({ [first]: {}, '{{insert-1}}': {}, [next]: {}, 'single line': {} });
+  const session = new CLISession(root, { ...process.env, HARNESS_HOME: home, MODEL, OLLAMA_BASE_URL: fixture.url,
+    GUARD_RAILS: 'simple', PHASES: '0', SKILLS: '0', CONTEXT_STRATEGY: 'none', VERBOSE: '0' });
+  try {
+    await session.nextPrompt(0);
+    let start = session.text.length;
+    session.sendRaw('prefix \u001b[20');
+    session.sendRaw('0~αlpha\n');
+    session.sendRaw('βeta\u001b[201');
+    session.sendRaw('~ between \u001b[200~second\r\nblock\u001b[201~ suffix');
+    await session.waitFor(() => session.text.slice(start).includes('{{insert-2}} suffix') ? true : undefined);
+    assert.equal(fixture.requests.length, 0, 'pasted newlines must not submit');
+    assert.match(session.text.slice(start), /prefix \{\{insert-1\}\} between \{\{insert-2\}\} suffix/);
+    assert.doesNotMatch(session.text.slice(start), /αlpha|βeta|second|block/);
+    session.sendRaw('\r');
+    await session.nextPrompt(start);
+    assert.equal(fixture.requests[0].messages[0].content, first);
+    const saved = await Session.open({ id: await savedSessionId(home), model: MODEL, home });
+    assert.equal(saved.data.messages[0].content, first, 'the model and saved history get expanded text');
+    start = session.text.length;
+    session.send('{{insert-1}}');
+    await session.nextPrompt(start);
+    assert.equal(fixture.requests[1].messages.at(-1)!.content, '{{insert-1}}');
+    start = session.text.length;
+    session.sendRaw(`\u001b[200~${next}\u001b[201~`);
+    await session.waitFor(() => session.text.slice(start).includes('{{insert-1}}') ? true : undefined);
+    assert.doesNotMatch(session.text.slice(start), /next|command/);
+    session.sendRaw('\r');
+    await session.nextPrompt(start);
+    assert.equal(fixture.requests[2].messages.at(-1)!.content, next);
+    start = session.text.length;
+    session.sendRaw('\u001b[200~single line\u001b[201~');
+    await session.waitFor(() => session.text.slice(start).includes('single line') ? true : undefined);
+    assert.equal(fixture.requests.length, 3);
+    assert.doesNotMatch(session.text.slice(start), /insert-/);
+    session.sendRaw('\r');
+    await session.nextPrompt(start);
+    assert.equal(fixture.requests[3].messages.at(-1)!.content, 'single line');
+    assert.equal(await session.exit(), 0);
+    assert.deepEqual(fixture.errors, []);
+  } finally {
+    await session.dispose();
+    await fixture.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('hidden pastes survive soft newlines and verbosity toggles without exposing controls', { timeout: 15000 }, async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'harness-paste-shortcuts-')));
+  const home = join(root, 'state');
+  const expanded = 'line one\nline two\nthen α\nβ';
+  const fixture = await modelServer({ [expanded]: {} });
+  const session = new CLISession(root, { ...process.env, HARNESS_HOME: home, MODEL, OLLAMA_BASE_URL: fixture.url,
+    GUARD_RAILS: 'simple', PHASES: '0', SKILLS: '0', CONTEXT_STRATEGY: 'none', VERBOSE: '0' });
+  try {
+    await session.nextPrompt(0);
+    const start = session.text.length;
+    session.sendRaw('\u001b[200~line one\nline two\u001b[201~');
+    await session.waitFor(() => session.text.slice(start).includes('{{insert-1}}') ? true : undefined);
+    const toggle = session.text.length;
+    session.sendRaw('\u001bv');
+    await session.waitFor(() => session.text.slice(toggle).includes('you verbose> {{insert-1}}') ? true : undefined);
+    const soft = session.stdout.length;
+    session.sendRaw('\u001b[13;2u');
+    await session.continuation(soft);
+    session.sendRaw('then \u001b[200~α\nβ\u001b[201~');
+    await session.waitFor(() => session.text.includes('then {{insert-2}}') ? true : undefined);
+    assert.doesNotMatch(session.text.slice(start), /line one|line two|α|β/);
+    assert.equal(fixture.requests.length, 0);
+    const submit = session.text.length;
+    session.sendRaw('\r');
+    await session.nextPrompt(submit);
+    assert.equal(fixture.requests[0].messages[0].content, expanded);
+    assert.equal(await session.exit(), 0);
+    assert.deepEqual(fixture.errors, []);
+  } finally {
+    await session.dispose();
+    await fixture.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
