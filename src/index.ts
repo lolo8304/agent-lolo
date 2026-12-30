@@ -85,12 +85,13 @@ const makeAgent = (initialMessages: readonly Anthropic.MessageParam[]) => new Ag
   }), guardRails, consoleFeature, createThinkingFeature()],
 });
 let agent = makeAgent(initialMessages);
-consoleFeature.write(`Local agent: ${MODEL}. Type /exit to quit. Shift+Enter: newline. Option+L: sessions.`);
+consoleFeature.write(`Local agent: ${MODEL}. Type /exit or press Ctrl+D to quit. Shift+Enter: newline. Option+L: sessions.`);
 try {
   while (true) {
     let ask: string;
     try {
       const prompt = await sessionPrompt(terminal, stdin, async () => pickSession(await listSessions(), stdin, stdout));
+      if (prompt.exit) break;
       if (prompt.session) {
         session = await Session.open({ id: prompt.session, model: MODEL });
         const history = recoverHistory(session.data.messages);

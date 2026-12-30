@@ -236,3 +236,5 @@ At the idle prompt, the terminal-input adapter uses @earendil-works/pi-tui to ne
 ### Model lifecycle and thinking indicator
 
 CreateMessage accepts an optional first-token callback. The default local Anthropic transport uses messages.stream(), observes the first text/thinking/inputJson delta, and returns finalMessage() so history and tool execution still use complete blocks. The harness fires onModelStart, onModelFirstToken (once) and onModelEnd (finally) for each budgeted request, including context calls and retries. features/thinking is a TTY-only timer with fixed text, ansi-escapes cursor controls, and per-phase forked state. It clears on the first token or failure/end and never animates non-TTY output.
+
+Ctrl+D is an explicit prompt action for legacy, Kitty and modifyOtherKeys packets. It aborts the pending question, returns an exit result after keyboard cleanup, and leaves the CLI through its normal finally block. It never submits pending single-line or multiline text; existing saved history remains intact.

@@ -11,7 +11,7 @@ export const HELP = `Usage: lolo-agent-harness [--help] [--list] [--clean] [-s <
 A new UUID is allocated unless -s is supplied; saved only after a question.
 State: $HOME/.harness (override with HARNESS_HOME).
 Tools work in the current repository; resuming does not change directories.
-Model: MODEL environment variable. Inside the agent: /exit to quit.
+Model: MODEL environment variable. Inside the agent: /exit or Ctrl+D to quit.
 Shift+Enter: newline (requires distinct terminal key sequence); Enter: send.
 Option+L: boxed session picker; Up/Down select, Enter resume, Escape cancel.
 `;

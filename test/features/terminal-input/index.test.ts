@@ -10,3 +10,8 @@ test('terminal packet parser distinguishes iTerm2, Kitty and legacy soft Enter f
   assert.equal(inputAction('¬'), 'picker');
   assert.equal(inputAction('hello'), 'edit');
 });
+
+test('Ctrl+D exits for legacy and extended terminal packets without treating key release as exit', () => {
+  for (const packet of ['\u0004', '\u001b[100;5u', '\u001b[27;5;100~']) assert.equal(inputAction(packet), 'exit');
+  assert.equal(inputAction('\u001b[100;5:3u'), 'ignore');
+});

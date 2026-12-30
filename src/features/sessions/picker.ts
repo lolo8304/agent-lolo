@@ -88,14 +88,19 @@ export async function pickSession(sessions: readonly Metadata[], input: ReadStre
 }
 
 /** Prompt-only bindings never intercept tool approvals or an executing turn. */
-export async function sessionPrompt(terminal: Interface, input: ReadStream, choose: () => Promise<string | undefined>): Promise<{ line?: string; session?: string }> {
+export async function sessionPrompt(terminal: Interface, input: ReadStream, choose: () => Promise<string | undefined>): Promise<{ line?: string; session?: string; exit?: boolean }> {
   if (!input.isTTY) return { line: await terminal.question('\nyou> ') };
   const lines: string[] = [];
   while (true) {
     const controller = new AbortController();
-    let action: 'picker' | 'newline' | undefined;
+    let action: 'picker' | 'newline' | 'exit' | undefined;
     let pending = '';
     const cleanup = promptKeyboard(input, (_data, keyAction) => {
+      if (keyAction === 'exit') {
+        action = 'exit';
+        controller.abort();
+        return true;
+      }
       if (keyAction === 'newline') {
         action = 'newline';
         pending = terminal.line;
@@ -117,6 +122,7 @@ export async function sessionPrompt(terminal: Interface, input: ReadStream, choo
     } finally {
       cleanup();
     }
+    if (action === 'exit') return { exit: true };
     const previousPrompt = terminal.getPrompt();
     terminal.setPrompt('');
     terminal.write(null, { ctrl: true, name: 'u' });

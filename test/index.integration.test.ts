@@ -427,3 +427,50 @@ test('iTerm2 negotiation enables modifyOtherKeys and fragmented Shift+Enter neve
     assert.deepEqual(fixture.errors, []);
   } finally { await session.dispose(); await fixture.close(); await rm(root, { recursive: true, force: true }); }
 });
+
+test('Ctrl+D exits cleanly from empty and multiline prompts without submitting or saving drafts', { timeout: 15000 }, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'harness-ctrl-d-'));
+  const fixture = await modelServer({});
+  try {
+    for (const [index, packet] of ['\u0004', '\u001b[100;5u', '\u001b[27;5;100~'].entries()) {
+      const state = join(root, `state-${index}`);
+      const session = new CLISession(root, { ...process.env, HARNESS_HOME: state, MODEL, OLLAMA_BASE_URL: fixture.url, GUARD_RAILS: 'simple', PHASES: '0' });
+      try {
+        await session.nextPrompt(0);
+        if (index > 0) {
+          const from = session.stdout.length;
+          session.sendRaw('An unsent question\u001b[27;2;13~');
+          await session.continuation(from);
+          session.sendRaw('An unsent continuation');
+        }
+        session.sendRaw(packet);
+        assert.equal(await session.waitForExit(), 0);
+        assert.deepEqual(await readdir(join(state, 'sessions')), []);
+        assert.equal(fixture.requests.length, 0);
+        assert.doesNotMatch(session.errors, /error>/);
+        assert.ok(session.stdout.includes('\u001b[<u'), 'keyboard mode must be restored before exit');
+      } finally { await session.dispose(); }
+    }
+  } finally { await fixture.close(); await rm(root, { recursive: true, force: true }); }
+});
+
+test('Ctrl+D after a completed answer preserves the saved history and title', { timeout: 10000 }, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'harness-ctrl-d-history-'));
+  const state = join(root, 'state');
+  const fixture = await modelServer({ hello: {} });
+  const session = new CLISession(root, { ...process.env, HARNESS_HOME: state, MODEL, OLLAMA_BASE_URL: fixture.url, GUARD_RAILS: 'simple', PHASES: '0', CONTEXT_STRATEGY: 'none' });
+  try {
+    await session.nextPrompt(0);
+    const id = /Session: ([a-f0-9-]{36})/.exec(session.text)![1];
+    const start = session.text.length;
+    session.send('hello');
+    await session.nextPrompt(start);
+    const path = join(state, 'sessions', id, 'context.json');
+    const saved = await readFile(path, 'utf8');
+    session.sendRaw('\u0004');
+    assert.equal(await session.waitForExit(), 0);
+    assert.equal(await readFile(path, 'utf8'), saved);
+    assert.equal(JSON.parse(saved).title, 'hello');
+    assert.equal(JSON.parse(saved).messages.length, 2);
+  } finally { await session.dispose(); await fixture.close(); await rm(root, { recursive: true, force: true }); }
+});
