@@ -1,12 +1,13 @@
-import { mkdir, readFile, writeFile, lstat, open } from 'node:fs/promises';
-import { resolve, join } from 'node:path';
+import { mkdir, readFile, writeFile, lstat, open, chmod } from 'node:fs/promises';
+import { join } from 'node:path';
 import { constants } from 'node:fs';
+import { harnessDirectory, PRIVATE_MODE } from '../home/index.ts';
 import { writePrivateFile } from '../authentication/store.ts';
 
 export const DEFAULT_SIMPLE_TOOLS = ['calculate', 'list_files', 'read_file', 'git_status', 'git_diff', 'git_log', 'gh_pr_list', 'gh_pr_view', 'gh_issue_list', 'k8s_context', 'k8s_get', 'k8s_describe', 'k8s_logs'];
 const toolName = /^[a-zA-Z0-9_-]{1,128}$/;
 
-/** One process-session's approvals plus the project simple-mode configuration. */
+/** One process-session's approvals plus the home-directory simple-mode configuration. */
 export class ToolPolicy {
   readonly sessionAllowed = new Set<string>();
   readonly simpleAllowed: ReadonlySet<string>;
@@ -17,12 +18,15 @@ export class ToolPolicy {
     this.simpleAllowed = new Set(names);
   }
 
-  static async open(directory = resolve('.harness')): Promise<ToolPolicy> {
-    await mkdir(directory, { recursive: true });
-    if ((await lstat(directory)).isSymbolicLink()) throw new Error('Policy directory cannot be a symbolic link');
+  static async open(directory = harnessDirectory()): Promise<ToolPolicy> {
+    await mkdir(directory, { recursive: true, mode: PRIVATE_MODE });
+    const directoryStat = await lstat(directory);
+    if (directoryStat.isSymbolicLink()) throw new Error('Policy directory cannot be a symbolic link');
+    if (process.getuid && directoryStat.uid !== process.getuid()) throw new Error('Policy directory must belong to the current user');
+    if (process.platform !== 'win32') await chmod(directory, PRIVATE_MODE);
     const simplePath = join(directory, 'allow-simple-tools.txt');
     try {
-      await writeFile(simplePath, DEFAULT_SIMPLE_TOOLS.join('\n') + '\n', { flag: 'wx' });
+      await writeFile(simplePath, DEFAULT_SIMPLE_TOOLS.join('\n') + '\n', { flag: 'wx', mode: PRIVATE_MODE });
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
     }
@@ -40,7 +44,7 @@ export class ToolPolicy {
     if (!toolName.test(name)) throw new Error('Invalid tool name for session approval');
     if (this.sessionAllowed.has(name)) return;
     // Persist before granting: a failed write cannot silently grant approval.
-    const file = await open(this.manualPath, constants.O_WRONLY | constants.O_APPEND | (process.platform === 'win32' ? 0 : constants.O_NOFOLLOW), 0o600);
+    const file = await open(this.manualPath, constants.O_WRONLY | constants.O_APPEND | (process.platform === 'win32' ? 0 : constants.O_NOFOLLOW), PRIVATE_MODE);
     try {
       const stat = await file.stat();
       if (!stat.isFile() || stat.nlink !== 1) throw new Error('Manual approvals must be a regular file');

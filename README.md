@@ -25,6 +25,39 @@ You can also copy `.env.example` to `.env` and configure `MODEL` and `OLLAMA_BAS
 
 Try: `Use the calculate tool to multiply 17 by 23.`
 
+## Install globally and use in any repository
+
+With Node.js 26 or newer, run the standard npm installation from this checkout:
+
+```sh
+npm install
+npm run install:global
+cd /path/to/your/repository
+lolo-agent-harness
+```
+
+No sudo is needed with a user-managed Node installation. Keep this checkout available: npm's local global installation links to it. Run the installation again after moving the checkout.
+
+The CLI creates `$HOME/.harness` on first startup and prints `Created harness directory: ...`. It copies packaged defaults to `.env` and `allow-simple-tools.txt` only when missing, preserving your edits. All later approvals, credentials and sessions live there. It never copies repository secrets. Unix state directories **and files** use owner-only `0700` (rwx), including the file execute bit explicitly requested for this project. Windows permissions depend on the account's filesystem ACLs; POSIX modes do not enforce Windows ACLs. Symlinks, hard-linked state files and foreign-owned state are rejected.
+
+Edit `$HOME/.harness/.env` for global defaults. Explicit environment variables take precedence. `npm start` additionally loads the checkout's `.env`; the installed CLI does not load a repository's `.env` automatically. Set `HARNESS_HOME` to override the state directory, particularly in tests.
+
+## Sessions and keyboard picker
+
+Every interactive run creates a UUID session in `$HOME/.harness/sessions/<uuid>/context.json`. The file contains the full conversation, tool calls/results, originating directory, model name and timestamps. Checkpoints are saved around model/tool rounds and when a turn finishes or pauses. Session data is plaintext and can contain sensitive tool output; it receives the same private permissions and protected-read checks as other sensitive state. Phase workers keep their fresh histories; the lead session retains their returned notes.
+
+```sh
+lolo-agent-harness --help
+lolo-agent-harness --list
+lolo-agent-harness -s <uuid>
+```
+
+Help and session listing work without Ollama. Resuming loads the complete saved conversation while using the current `MODEL` and working directory. The CLI warns when the originating directory differs. Approval grants do not survive a process restart. Interrupted calls without saved results are marked as having an unknown outcome; they are never automatically replayed. Inspect their effects before retrying. Use one process per session; simultaneous editing of the same session is unsupported.
+
+At the idle prompt, press **Option+L** (Meta+L, or macOS's composed `¬`) to open a centered, boxed list. Use **Up/Down** to scroll, **Enter** to resume, and **Escape** to cancel. Selection uses an alternate screen and restores the prompt on exit; resizing redraws it. The shortcut is inactive during tool execution and approval prompts. Configure your terminal to send Meta+L if it reserves Option+L for another action.
+
+`npm run test:integration` runs offline CLI tests against a deterministic loopback model fixture: off/simple/strict warnings, protected direct/symlink reads, mandatory delete confirmation, ANSI filtering, global startup, UUID persistence/resume, and keyboard session switching. Fixtures exercise the SDK and readline CLI with terminal-like child streams; they require no cloud account or real credentials.
+
 ## Harness
 
 - `src/index.ts`: terminal loop, `MODEL`, SDK configuration.
@@ -127,9 +160,9 @@ Tool approval choices:
 - **Always for this session** (`2`, `a`, `always`): allow ordinary calls for this tool until the agent process exits. Protected-file grants are separate, and deletion always requires allow once.
 - **Deny** (`3`, blank, or another answer): skip execution and return an error result.
 
-Session-wide approvals are recorded one tool name per line in `.harness/manual-tools.txt`. This file is ignored by Git and reset at startup; old approvals are not loaded. Editing it during execution does not grant permission.
+Session-wide approvals are recorded one tool name per line in `$HOME/.harness/manual-tools.txt`. This file is ignored by Git and reset at startup; old approvals are not loaded. Editing it during execution does not grant permission.
 
-`.harness/allow-simple-tools.txt` is the persistent simple-mode allow list. It defaults to `calculate`, `list_files`, and `read_file`. Use one exact tool name per line; blank lines and `#` comments are allowed. The file is loaded at startup and replaces simple-mode metadata defaults. Adding a name explicitly allows that tool without asking in simple mode, including write or shell tools. Strict mode ignores this list but respects approvals granted for the current session. Missing files are created automatically; malformed configuration fails startup.
+`$HOME/.harness/allow-simple-tools.txt` is the persistent simple-mode allow list. It defaults to `calculate`, `list_files`, and `read_file`. Use one exact tool name per line; blank lines and `#` comments are allowed. The file is loaded at startup and replaces simple-mode metadata defaults. Adding a name explicitly allows that tool without asking in simple mode, including write or shell tools. Strict mode ignores this list but respects approvals granted for the current session. Missing files are created automatically; malformed configuration fails startup.
 
 Configure context handling in `.env`:
 
@@ -191,10 +224,10 @@ Each command has an explicit schema, a fixed executable/argument vector, bounded
 
 Remote authentication is performed only when a remote tool runs:
 
-- GitHub tools and `git_push` use `gh auth login --web` when authentication is needed. Credentials are kept in `.harness/tokens/github/hosts.yml`, with an isolated `GH_CONFIG_DIR`. Ambient token environment variables are ignored in favor of this browser-login store. Tokens are not returned as tool results or embedded in remote URLs.
-- Kubernetes uses the selected kubeconfig context's existing exec/browser-login plugin. A private derived kubeconfig wraps that plugin and captures returned ExecCredential data in `.harness/tokens/kubernetes/`. Valid unexpired credentials are reused; expired credentials invoke the plugin again. The original kubeconfig is left unchanged. This supports exec-plugin authentication, not arbitrary static-token contexts; install and configure your browser-login plugin first. Provider plugins may also maintain their own refresh-token cache.
+- GitHub tools and `git_push` use `gh auth login --web` when authentication is needed. Credentials are kept in `$HOME/.harness/tokens/github/hosts.yml`, with an isolated `GH_CONFIG_DIR`. Ambient token environment variables are ignored in favor of this browser-login store. Tokens are not returned as tool results or embedded in remote URLs.
+- Kubernetes uses the selected kubeconfig context's existing exec/browser-login plugin. A private derived kubeconfig wraps that plugin and captures returned ExecCredential data in `$HOME/.harness/tokens/kubernetes/`. Valid unexpired credentials are reused; expired credentials invoke the plugin again. The original kubeconfig is left unchanged. This supports exec-plugin authentication, not arbitrary static-token contexts; install and configure your browser-login plugin first. Provider plugins may also maintain their own refresh-token cache.
 
-`.harness/tokens/` is ignored by Git and treated as protected by file tools. Access requires approval in simple/strict modes; off permits it as explicitly configured. On Unix, token directories use mode 0700 and credential files 0600. On Windows, access also depends on the directory's Windows ACLs. These are local plaintext credential stores; they are not encrypted vaults. Install `git`, `gh`, `kubectl`, and your existing Kubernetes login plugin on PATH before using the corresponding tools.
+`$HOME/.harness/tokens/` is outside repositories and treated as protected by file tools. Access requires approval in simple/strict modes; off permits it as explicitly configured. On Unix, token directories use mode 0700 and credential files 0700. On Windows, access also depends on the directory's Windows ACLs. These are local plaintext credential stores; they are not encrypted vaults. Install `git`, `gh`, `kubectl`, and your existing Kubernetes login plugin on PATH before using the corresponding tools.
 
 File tools classify known credential/system paths across Linux, macOS, and Windows, including SSH/cloud/kube credentials, `.env` secrets, keychains, Windows registry/credential stores, and harness tokens. In `simple` and `strict`, protected access asks before reading, including resolved symlink targets. The default read allow list cannot silently approve it. Normal always-allow grants do not authorize protected reads; an explicit always grant from a protected-file prompt does so for that tool in this session. In `off`, those file restrictions are bypassed. Linux still inspects the actual opened descriptor and identifies hard links so guarded modes can request informed approval. OS permissions and regular-file/tool-size constraints still apply.
 

@@ -24,7 +24,7 @@ test('CLI sends a prompt to the configured endpoint and exits', { timeout: 10000
   const directory = await mkdtemp(join(tmpdir(), 'agent-cli-'));
   const child = spawn(process.execPath, [fileURLToPath(new URL('../src/index.ts', import.meta.url))], {
     cwd: directory,
-    env: { ...process.env, MODEL: 'cli-test', OLLAMA_BASE_URL: `http://127.0.0.1:${address.port}` },
+    env: { ...process.env, HARNESS_HOME: join(directory, '.harness'), MODEL: 'cli-test', OLLAMA_BASE_URL: `http://127.0.0.1:${address.port}` },
     stdio: ['pipe', 'pipe', 'pipe'],
   });
   let output = '';
@@ -60,8 +60,9 @@ test('CLI sends a prompt to the configured endpoint and exits', { timeout: 10000
 
 test('CLI warns when approvals are off and fails before prompting if Ollama is unavailable', async () => {
   const { spawnSync } = await import('node:child_process');
+  const state = await mkdtemp(join(tmpdir(), 'harness-start-fail-'));
   const child = spawnSync(process.execPath, [fileURLToPath(new URL('../src/index.ts', import.meta.url))], {
-    env: { ...process.env, GUARD_RAILS: 'off', OLLAMA_BASE_URL: 'http://127.0.0.1:1' }, encoding: 'utf8', timeout: 10000,
+    env: { ...process.env, HARNESS_HOME: state, GUARD_RAILS: 'off', OLLAMA_BASE_URL: 'http://127.0.0.1:1' }, encoding: 'utf8', timeout: 10000,
   });
   assert.equal(child.status, 1);
   assert.match(child.stderr, /DANGER: GUARD_RAILS=off/);
@@ -69,6 +70,7 @@ test('CLI warns when approvals are off and fails before prompting if Ollama is u
   assert.match(child.stderr, /Actions may be irreversible/);
   assert.match(child.stderr, /Ollama is unavailable/);
   assert.doesNotMatch(child.stdout, /you>/);
+  await rm(state, { recursive: true, force: true });
 });
 
 test('CLI fails before prompting if the configured model is not installed', async () => {
@@ -77,8 +79,9 @@ test('CLI fails before prompting if the configured model is not installed', asyn
   });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   const address = server.address(); assert.ok(address && typeof address !== 'string');
+  const state = await mkdtemp(join(tmpdir(), 'harness-model-fail-'));
   const child = spawn(process.execPath, [fileURLToPath(new URL('../src/index.ts', import.meta.url))], {
-    env: { ...process.env, GUARD_RAILS: 'simple', MODEL: 'missing-model-fixture', OLLAMA_BASE_URL: `http://127.0.0.1:${address.port}` },
+    env: { ...process.env, HARNESS_HOME: state, GUARD_RAILS: 'simple', MODEL: 'missing-model-fixture', OLLAMA_BASE_URL: `http://127.0.0.1:${address.port}` },
   });
   let errors = ''; let output = '';
   child.stderr.on('data', chunk => { errors += chunk; }); child.stdout.on('data', chunk => { output += chunk; });
@@ -86,5 +89,5 @@ test('CLI fails before prompting if the configured model is not installed', asyn
     assert.equal(await new Promise(resolve => child.on('exit', resolve)), 1);
     assert.match(errors, /not installed/);
     assert.doesNotMatch(output, /you>/);
-  } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
+  } finally { await new Promise<void>(resolve => server.close(() => resolve())); await rm(state, { recursive: true, force: true }); }
 });

@@ -98,3 +98,35 @@ test('programmatic agents deny writes by default when no confirmation feature wa
     assert.equal(executions, 0);
   } finally { if (previous === undefined) delete process.env.GUARD_RAILS; else process.env.GUARD_RAILS = previous; }
 });
+
+test('resumed lead checkpoints full history while phase workers keep isolated context', async () => {
+  const restored: Anthropic.MessageParam[] = [{ role: 'user', content: 'prior question' }, { role: 'assistant', content: 'prior answer' }];
+  const snapshots: Anthropic.MessageParam[][] = [];
+  let calls = 0;
+  const agent = new Agent({ model: 'test', phases: true, contextStrategy: 'none', tools: [],
+    initialMessages: restored,
+    onHistoryChange: async messages => { snapshots.push(structuredClone([...messages])); },
+    features: [createGuardRailsFeature({ mode: 'off', confirm: async () => 'deny' })],
+    createMessage: async request => {
+      calls++;
+      if (calls === 1) {
+        assert.equal(request.messages.length, 3);
+        return response([{ type: 'tool_use', id: 'phase', name: 'run_phase', input: { name: 'one', brief: 'worker-only brief' } }], 'tool_use');
+      }
+      if (calls === 2) {
+        assert.equal(request.messages.length, 1);
+        assert.equal(request.messages[0].content, 'worker-only brief');
+        return response([{ type: 'text', text: 'verified phase note' }]);
+      }
+      assert.equal(request.messages[0].content, 'prior question');
+      return response([{ type: 'text', text: 'lead complete' }]);
+    },
+  });
+  await agent.runAgent('new task');
+  assert.equal(calls, 3);
+  assert.equal(restored.length, 2);
+  assert.ok(snapshots.some(history => history.length === 4));
+  assert.ok(snapshots.some(history => history.length === 5));
+  assert.deepEqual(snapshots.at(-1), agent.messages);
+  assert.ok(snapshots.every(history => history[0].content === 'prior question'));
+});

@@ -11,10 +11,13 @@
     "check": "tsc --noEmit",
     "test": "node --test \"test/**/*.test.ts\"",
     "test:coverage": "node --test --experimental-test-coverage --test-coverage-include=\"src/**/*.ts\" --test-coverage-include-all --test-coverage-lines=86 --test-coverage-branches=86 --test-coverage-functions=86 \"test/**/*.test.ts\"",
-    "maint:update": "ncu -u -t minor && npm install && npm audit fix --audit-level moderate && npm install"
+    "maint:update": "ncu -u -t minor && npm install && npm audit fix --audit-level moderate && npm install",
+    "test:integration": "node --test \"test/*.integration.test.ts\"",
+    "install:global": "npm install --global ."
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.25.0",
+    "ansi-escapes": "^7.3.0",
     "ansi-styles": "^7.0.0",
     "chalk": "^6.0.1",
     "fast-xml-parser": "^5.12.2",
@@ -25,5 +28,18 @@
   "devDependencies": {
     "@types/node": "^26.6.12",
     "typescript": "^7.1.2"
-  }
+  },
+  "bin": {
+    "lolo-agent-harness": "bin/lolo-agent-harness.js"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "defaults/",
+    "README.md",
+    "AGENTS.md",
+    "agent.md",
+    "skills.md",
+    "security_best_practices_report.md"
+  ]
 }

@@ -19,6 +19,8 @@ export class AgentHarness {
 
   private readonly options: {
     model: string;
+    initialMessages?: readonly Anthropic.MessageParam[];
+    onHistoryChange?: (messages: readonly Anthropic.MessageParam[]) => Promise<void>;
     system?: string;
     validateXML?: boolean;
     createMessage: CreateMessage;
@@ -33,6 +35,7 @@ export class AgentHarness {
 
   constructor(options: AgentHarness['options']) {
     this.options = options;
+    this.messages.push(...structuredClone(options.initialMessages ?? []));
     this.toolFactory = new ToolFactory(options.tools);
     budget(options); // Validate task limits before accepting a prompt.
     const rounds = options.maxToolRounds ?? 10;
@@ -67,6 +70,7 @@ export class AgentHarness {
     });
     this.messages.push({ role: 'user', content: prompt });
     try {
+      await this.options.onHistoryChange?.(this.messages);
       const maxRounds = this.options.maxToolRounds ?? 10;
       for (let round = 0; ; round++) {
         let request: Request = {
@@ -84,6 +88,7 @@ export class AgentHarness {
         }
         const response = await callModel(request);
         this.messages.push({ role: 'assistant', content: response.content });
+        await this.options.onHistoryChange?.(this.messages);
         for (const block of response.content) {
           if (block.type === 'text') {
             this.options.onText?.(block.text);
@@ -112,6 +117,7 @@ export class AgentHarness {
         });
         // Every tool_use receives a result in ONE user message, including failures.
         this.messages.push({ role: 'user', content: results });
+        await this.options.onHistoryChange?.(this.messages);
         if (contextFull) throw new ContextPausedError();
         const afterToolsReason = parentBudget?.pauseReason() ?? taskBudget.pauseReason() ?? pauseReason;
         if (afterToolsReason) throw (parentBudget ?? taskBudget).pause(afterToolsReason);
@@ -124,6 +130,7 @@ export class AgentHarness {
       throw error;
     } finally {
       this.running = false;
+      await this.options.onHistoryChange?.(this.messages);
     }
   }
 }

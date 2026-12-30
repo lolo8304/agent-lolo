@@ -12,6 +12,8 @@ import { tools as defaultTools, type AgentTool } from './tools.ts';
 
 export interface AgentOptions {
   model?: string;
+  initialMessages?: readonly Anthropic.MessageParam[];
+  onHistoryChange?: (messages: readonly Anthropic.MessageParam[]) => Promise<void>;
   system?: string;
   validateXML?: boolean;
   phases?: boolean;
@@ -79,6 +81,8 @@ export class Agent {
         for (const feature of allFeatures) await feature.onPhaseStart?.(name);
         const phase = new Agent({
           ...options,
+          initialMessages: undefined,
+          onHistoryChange: undefined,
           model: this.model,
           system: `${system}\n${PHASE}`,
           phases: false,
@@ -95,6 +99,8 @@ export class Agent {
       },
     }) : undefined;
     this.harness = new AgentHarness({
+      initialMessages: options.initialMessages,
+      onHistoryChange: options.onHistoryChange,
       model: this.model,
       validateXML: options.validateXML ?? parseValidateXML(process.env.VALIDATE_XML),
       system: phasesEnabled ? `${system}\n${LEAD}` : system,

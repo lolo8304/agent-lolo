@@ -1,4 +1,5 @@
 import { constants } from 'node:fs';
+import { harnessDirectory } from '../home/index.ts';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { lstat, realpath, open } from 'node:fs/promises';
 import { resolve, dirname, basename, win32, posix } from 'node:path';
@@ -13,6 +14,13 @@ export function protectedPathReason(input: string, platform: NodeJS.Platform = p
   if (!windows) path = path.replace(/^\/private(?=\/(?:etc|var|tmp)(?:\/|$))/i, '');
   if (platform === 'darwin') path = path.toLowerCase();
   const lower = path.toLowerCase();
+  let stateTokens = resolve(harnessDirectory(), 'tokens').replaceAll('\\', '/');
+  if (!windows) stateTokens = stateTokens.replace(/^\/private(?=\/(?:etc|var|tmp)(?:\/|$))/i, '');
+  if (windows || platform === 'darwin') stateTokens = stateTokens.toLowerCase();
+  if (path === stateTokens || path.startsWith(`${stateTokens}/`)) return 'harness authentication tokens';
+  const stateSessions = stateTokens.slice(0, -'tokens'.length) + 'sessions';
+  if (path === stateSessions || path.startsWith(`${stateSessions}/`)) return 'harness conversation history';
+  if (/(?:^|\/)\.harness\/sessions(?:\/|$)/i.test(path)) return 'harness conversation history';
   if (windows && path.slice(2).includes(':')) return 'Windows alternate data stream';
   if (/(?:^|\/)\.(?:ssh|aws|azure|kube|gnupg)(?:\/|$)/i.test(path)) return 'credential directory';
   if (/(?:^|\/)\.harness\/tokens(?:\/|$)/i.test(path)) return 'harness authentication tokens';

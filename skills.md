@@ -20,6 +20,8 @@ The security skill supports JavaScript/TypeScript, but its current reference set
 
 | Capability | Code | Extension rule |
 | --- | --- | --- |
+| Home/global CLI | `src/features/home/`, `bin/` | Seed missing packaged defaults, preserve user edits, owner-only 0700, isolated HARNESS_HOME tests |
+| Sessions/picker | `src/features/sessions/` | Complete private UUID snapshots; no unknown tool replay; sanitize labels; restore terminal state |
 | Console/Markdown | `src/features/console/` | Sanitize before parsing and at the final writer; preserve only supported styles |
 | Guard rails | `src/features/guard-rails/` | Use the common approval gate; retain mandatory one-time delete approval |
 | File access | `src/features/file-access/` | Check lexical, canonical and opened targets; prompt for protected access in guarded modes |

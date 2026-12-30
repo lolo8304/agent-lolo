@@ -1,0 +1,14 @@
+# Tools allowed without asking in simple mode (one exact tool name per line).
+calculate
+list_files
+read_file
+git_status
+git_diff
+git_log
+gh_pr_list
+gh_pr_view
+gh_issue_list
+k8s_context
+k8s_get
+k8s_describe
+k8s_logs

@@ -1,0 +1,86 @@
+import { createServer } from 'node:http';
+import type Anthropic from '@anthropic-ai/sdk';
+
+export const MODEL = 'integration-local:latest';
+export const ANSI_ATTACK = [
+  '\u001b[2J', '\u001b[H',
+  '\u001b]52;c;CLIPBOARD_PAYLOAD_PROBE\u0007',
+  '\u001b]0;TITLE_PAYLOAD_PROBE\u001b\\',
+  '\u001bPGRAPHICS_PAYLOAD_PROBE\u001b\\',
+  '\u001b[8mVISIBLE_AFTER_FILTER\u001b[0m',
+  '\u009b2J', '\u202e', '\b', '\r', '&#27;[2J',
+].join('');
+
+export interface Scenario {
+  tool?: 'read_file' | 'delete_file';
+  path?: string;
+  maliciousId?: boolean;
+  maliciousText?: boolean;
+}
+
+/** Deterministic local HTTP counterpart to Ollama; the SDK and harness are not mocked. */
+export async function modelServer(scenarios: Record<string, Scenario>) {
+  const results = new Map<string, Anthropic.ToolResultBlockParam>();
+  const errors: string[] = [];
+  const issued = new Map<string, string>();
+  const requests: Anthropic.MessageCreateParamsNonStreaming[] = [];
+  let id = 0;
+  const server = createServer(async (request, response) => {
+    try {
+      response.setHeader('content-type', 'application/json');
+      if (request.method === 'GET' && request.url === '/api/tags') {
+        response.end(JSON.stringify({ models: [{ name: MODEL }] }));
+        return;
+      }
+      if (request.method !== 'POST' || request.url !== '/v1/messages') throw new Error('Unexpected model endpoint');
+      let body = '';
+      for await (const chunk of request) body += chunk;
+      const input: Anthropic.MessageCreateParamsNonStreaming = JSON.parse(body);
+      requests.push(structuredClone(input));
+      if (input.model !== MODEL) throw new Error('Unexpected selected model');
+      const last = input.messages.at(-1)!;
+      let key: string;
+      let content: unknown[];
+      let stop_reason: string;
+      if (typeof last.content === 'string') {
+        key = last.content;
+        const scenario = scenarios[key];
+        if (!scenario) throw new Error(`Unknown scenario: ${key}`);
+        if (scenario.tool) {
+          const toolId = `toolu_${++id}${scenario.maliciousId ? ANSI_ATTACK : ''}`;
+          issued.set(toolId, key);
+          content = [{ type: 'tool_use', id: toolId, name: scenario.tool, input: { path: scenario.path } }];
+          stop_reason = 'tool_use';
+        } else {
+          content = [{ type: 'text', text: `MODEL_ACK:${key}${scenario.maliciousText ? ` ANSI_BEGIN${ANSI_ATTACK}ANSI_END` : ''}` }];
+          stop_reason = 'end_turn';
+        }
+      } else {
+        const returned: Anthropic.ToolResultBlockParam[] = [];
+        for (const block of last.content) if (block.type === 'tool_result') returned.push(block);
+        if (returned.length !== 1) throw new Error('Expected one grouped result for the single requested tool');
+        key = issued.get(returned[0].tool_use_id)!;
+        if (!key || results.has(key)) throw new Error('Unexpected or repeated tool result');
+        results.set(key, structuredClone(returned[0]));
+        content = [{ type: 'text', text: `MODEL_ACK:${key}` }];
+        stop_reason = 'end_turn';
+      }
+      response.end(JSON.stringify({ id: `msg_${++id}`, type: 'message', role: 'assistant', model: MODEL, content, stop_reason, stop_sequence: null, usage: { input_tokens: 10, output_tokens: 5 } }));
+    } catch (error) {
+      errors.push(error instanceof Error ? error.message : String(error));
+      response.statusCode = 500;
+      response.end(JSON.stringify({ error: { type: 'api_error', message: 'Integration model fixture failure' } }));
+    }
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  if (!address || typeof address === 'string') throw new Error('Model fixture did not start');
+  return {
+    url: `http://127.0.0.1:${address.port}`,
+    results, errors, requests,
+    async close() {
+      server.closeAllConnections();
+      await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+    },
+  };
+}

@@ -10,6 +10,7 @@ test('GitHub opens browser login on missing credentials and stores gh configurat
   const directory = await mkdtemp(join(tmpdir(), 'github-auth-'));
   const previous = process.cwd();
   process.chdir(directory);
+  const previousHome = process.env.HARNESS_HOME; process.env.HARNESS_HOME = join(directory, '.harness');
   try {
     const calls: string[][] = [];
     let loggedIn = false;
@@ -29,28 +30,33 @@ test('GitHub opens browser login on missing credentials and stores gh configurat
     assert.match(env.GH_CONFIG_DIR!, /\.harness\/tokens\/github$/);
     await githubEnvironment(runner);
     assert.equal(calls.filter(args => args.includes('login')).length, 1);
-    if (process.platform !== 'win32') assert.equal((await stat(join(env.GH_CONFIG_DIR!, 'hosts.yml'))).mode & 0o777, 0o600);
-  } finally { process.chdir(previous); await rm(directory, { recursive: true, force: true }); }
+    if (process.platform !== 'win32') assert.equal((await stat(join(env.GH_CONFIG_DIR!, 'hosts.yml'))).mode & 0o777, 0o700);
+  } finally { if (previousHome === undefined) delete process.env.HARNESS_HOME; else process.env.HARNESS_HOME = previousHome;
+    process.chdir(previous); await rm(directory, { recursive: true, force: true }); }
 });
 
 test('authentication errors do not return provider output containing credentials', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'github-auth-fail-'));
   const previous = process.cwd(); process.chdir(directory);
+  const previousHome = process.env.HARNESS_HOME; process.env.HARNESS_HOME = join(directory, '.harness');
   try {
     await assert.rejects(githubEnvironment(async () => { throw new Error('do-not-echo-provider-secret'); }), error => {
       assert.doesNotMatch((error as Error).message, /do-not-echo/);
       return /browser authentication failed/.test((error as Error).message);
     });
-  } finally { process.chdir(previous); await rm(directory, { recursive: true, force: true }); }
+  } finally { if (previousHome === undefined) delete process.env.HARNESS_HOME; else process.env.HARNESS_HOME = previousHome;
+    process.chdir(previous); await rm(directory, { recursive: true, force: true }); }
 });
 
 test('GitHub credential symlinks are rejected before invoking gh', async () => {
   const { mkdir, symlink } = await import('node:fs/promises');
   const directory = await mkdtemp(join(tmpdir(), 'gh-link-'));
   const previous = process.cwd(); process.chdir(directory);
+  const previousHome = process.env.HARNESS_HOME; process.env.HARNESS_HOME = join(directory, '.harness');
   try {
     const storage = join(directory, '.harness', 'tokens', 'github'); await mkdir(storage, { recursive: true });
     const target = join(directory, 'target'); await writeFile(target, 'synthetic'); await symlink(target, join(storage, 'hosts.yml'));
     await assert.rejects(githubEnvironment(async () => assert.fail('Must reject before gh runs')), /symbolic link|regular private file/);
-  } finally { process.chdir(previous); await rm(directory, { recursive: true, force: true }); }
+  } finally { if (previousHome === undefined) delete process.env.HARNESS_HOME; else process.env.HARNESS_HOME = previousHome;
+    process.chdir(previous); await rm(directory, { recursive: true, force: true }); }
 });

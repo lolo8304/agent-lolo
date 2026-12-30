@@ -9,6 +9,7 @@ const credentials = () => ({ apiVersion: 'client.authentication.k8s.io/v1', kind
 test('wraps the existing kubeconfig exec plugin without exposing its token or changing the original config', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'kube-auth-'));
   const previous = process.cwd(); process.chdir(directory);
+  const previousHome = process.env.HARNESS_HOME; process.env.HARNESS_HOME = join(directory, '.harness');
   try {
     const config = { 'current-context': 'test', clusters: [{ name: 'test', cluster: { server: 'https://cluster.invalid' } }], users: [{ name: 'user', user: { exec: { command: 'browser-login', args: ['login'], env: [{ name: 'TEST_LOGIN', value: 'yes' }] }, token: 'old-fixture' } }] };
     const path = await kubernetesConfig('test', async (_binary, args) => {
@@ -28,7 +29,7 @@ test('wraps the existing kubeconfig exec plugin without exposing its token or ch
     assert.equal(JSON.parse(await pluginCredential(spec, plugin)).status.token, 'synthetic-credential-fixture');
     await pluginCredential(spec, plugin);
     assert.equal(calls, 1);
-    if (process.platform !== 'win32') assert.equal((await stat(spec.credentialPath)).mode & 0o777, 0o600);
+    if (process.platform !== 'win32') assert.equal((await stat(spec.credentialPath)).mode & 0o777, 0o700);
     await writeFile(spec.credentialPath, JSON.stringify({ ...credentials(), status: { token: 'expired', expirationTimestamp: '2000-01-01T00:00:00Z' } }));
     await pluginCredential(spec, plugin);
     assert.equal(calls, 2);
@@ -36,7 +37,8 @@ test('wraps the existing kubeconfig exec plugin without exposing its token or ch
     await assert.rejects(pluginCredential({ plugin: { command: 'bad' }, credentialPath: join(directory, 'missing') }, async () => ({ stdout: '{}', stderr: '', exitCode: 0 })), /ExecCredential/);
     await assert.rejects(kubernetesConfig(undefined, async () => ({ stdout: '{}', stderr: '', exitCode: 0 })), /requires an exec/);
     await assert.rejects(kubernetesConfig(undefined, async () => { throw new Error('hidden-token'); }), /Unable to read/);
-  } finally { process.chdir(previous); await rm(directory, { recursive: true, force: true }); }
+  } finally { if (previousHome === undefined) delete process.env.HARNESS_HOME; else process.env.HARNESS_HOME = previousHome;
+    process.chdir(previous); await rm(directory, { recursive: true, force: true }); }
 });
 
 test('credential helper returns only protocol JSON to kubectl and keeps failure output generic', async () => {
