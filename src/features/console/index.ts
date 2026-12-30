@@ -8,6 +8,7 @@ export interface ConsoleFeature extends HarnessFeature {
   write(markdown: string): void;
   error(message: string): void;
   warning(message: string): void;
+  echoPrompt(prompt: string): void;
 }
 
 export function createConsoleFeature(options: {
@@ -71,6 +72,10 @@ export function createConsoleFeature(options: {
     },
     write(markdown) {
       write(`${markdownToConsole(markdown, color)}\n`);
+    },
+    echoPrompt(prompt) {
+      const flat = sanitizeTerminalText(prompt.replace(/\r\n?/g, '\n')).replace(/[\n\t\u2028\u2029]/g, ' ');
+      write(`${style.cyan('input>')} ${flat}\n`);
     },
     warning(message) {
       writeError(`\n${style.bold(style.red(`warning>\n${markdownToConsole(message, false)}`))}\n`);

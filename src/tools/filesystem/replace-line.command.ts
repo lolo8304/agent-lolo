@@ -4,16 +4,17 @@ import { openSafeFile, replaceFileContents } from '../../features/file-access/in
 import { defineTool } from '../command.ts';
 
 const MAX_BYTES = 1024 * 1024;
-const singleLine = z.string().refine(text => !/[\r\n]/.test(text), 'Text must contain a single line without CR or LF');
+// A true end-of-input assertion also rejects a trailing LF, unlike JavaScript's $ anchor.
+const singleLine = (field: string) => z.string().regex(/^[^\r\n]*(?![\s\S])/, `${field} must contain one line without CR/LF. Copy only the addressed line, preserve its indentation, and omit its line ending and neighboring lines. Use edit_file with oldText/newText for a multiline block. File unchanged.`);
 
 export default defineTool({
   name: 'replace_line',
-  description: 'Replace one existing line in a UTF-8 file up to 1 MiB. Read first: provide its 1-based line number and exact expected text, excluding its ending. Fails without writing if the line is absent or differs. Replacement text is literal and cannot contain CR/LF; empty text clears the content without removing separators and can leave an empty file when clearing its only line. Preserves all other text, existing CR/LF separators and UTF-8 BOM. Returns path, line and changed; requires write approval. Expected text guards stale reads but does not lock against concurrent writers.',
+  description: 'Replace exactly one existing line in a UTF-8 file up to 1 MiB. Read first: supply its 1-based number and exact expected text with original indentation. Both expectedText and newText must omit ALL CR/LF characters, including trailing line endings and neighboring lines; use edit_file for multiline blocks. Fails without writing if the line is absent or differs. Replacement is literal; empty text clears content without removing separators and may leave an empty file. Preserves other text, existing separators and UTF-8 BOM. Returns path, line and changed; requires write approval. The expected-text check does not lock against concurrent writers.',
   schema: z.object({
     path: z.string().min(1).describe('Existing file path, relative to the working directory or absolute'),
     line: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).describe('1-based existing line number; a final newline does not create an extra line'),
-    expectedText: singleLine.describe('Exact current line content, excluding the line ending and any initial UTF-8 BOM'),
-    newText: singleLine.describe('Literal replacement for this line; empty clears its content while retaining existing separators'),
+    expectedText: singleLine('expectedText').describe('Only the addressed line, with exact spaces/tabs; no CR/LF, neighboring lines, line ending or initial UTF-8 BOM. Use edit_file for multiline text.'),
+    newText: singleLine('newText').describe('One replacement line, including desired indentation; no CR/LF. Empty clears content without removing separators.'),
   }).strict(),
   permission: 'write',
   async run({ path, line, expectedText, newText }) {

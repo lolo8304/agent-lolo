@@ -15,7 +15,7 @@ export async function pickSession(sessions: readonly Metadata[], input: ReadStre
 }
 
 /** Prompt-only bindings never intercept tool approvals or an executing turn. */
-export async function sessionPrompt(terminal: Interface, input: ReadStream, choose: () => Promise<string | undefined>, signal?: AbortSignal, chooseModel?: () => Promise<void>, verbosity?: { get: () => number; toggle: () => void }): Promise<{ line?: string; session?: string; exit?: boolean; interrupted?: boolean }> {
+export async function sessionPrompt(terminal: Interface, input: ReadStream, choose: () => Promise<string | undefined>, signal?: AbortSignal, chooseModel?: () => Promise<void>, verbosity?: { get: () => number; toggle: () => void }): Promise<{ line?: string; expandedPaste?: boolean; session?: string; exit?: boolean; interrupted?: boolean }> {
   const prompt = () => `\nyou${verbosity?.get() === 1 ? ' verbose' : verbosity?.get() === 2 ? ' verbose2' : ''}> `;
   if (!input.isTTY) return { line: await terminal.question(prompt()) };
   const pastes = new PasteStore();
@@ -66,7 +66,9 @@ export async function sessionPrompt(terminal: Interface, input: ReadStream, choo
         const answer = terminal.question(lines.length ? '' : prompt(), { signal: signal ? AbortSignal.any([controller.signal, signal]) : controller.signal });
         if (prefill) { terminal.write(prefill); prefill = ''; }
         const line = await answer;
-        return { line: pastes.submit([...lines, line].join('\n')) };
+        let expandedPaste = false;
+        const submitted = pastes.submit([...lines, line].join('\n'), () => { expandedPaste = true; });
+        return { line: submitted, expandedPaste };
       } catch (error) {
         if (!controller.signal.aborted) throw error;
       } finally {

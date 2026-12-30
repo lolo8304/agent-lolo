@@ -204,6 +204,7 @@ try {
         continue;
       }
       ask = (prompt.line ?? '').trim();
+      if (prompt.expandedPaste && ask) consoleFeature.echoPrompt(ask);
     } catch (error) {
       if (shutdown.signal.aborted || (error as NodeJS.ErrnoException).code === 'ERR_USE_AFTER_CLOSE') break;
       consoleFeature.error(error instanceof Error ? error.message : String(error));

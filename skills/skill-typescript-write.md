@@ -10,6 +10,8 @@ For a demonstrated bug, reproduce it with a failing regression test before the f
 
 Use strict, maintainable TypeScript compatible with the configured runtime. In native Node.js 26 type-stripping projects, use ES modules, explicit type-only imports and erasable syntax. Reuse existing helpers rather than duplicating execution or policy logic. Never weaken selected guard rails to make code work.
 
+For replace_line, read the target first and copy exactly the addressed 1-based line into expectedText, preserving spaces/tabs but omitting every CR/LF and neighboring line. newText must also be one line with the intended indentation. Do not prepend a preceding blank line or trim indentation to make an edit pass. If either text spans multiple lines, use edit_file with exact oldText/newText instead. On an invalid or stale-line error, reread the relevant content and correct the arguments rather than retrying the same call.
+
 ## Interactive terminal games
 
 When the requested interface is a terminal game, implement a visible, playable screen with working controls. Status logs, startup banners and coordinates alone do not satisfy that request. Node canvas draws into memory and does not display a terminal playfield. Preserve a requested browser or desktop interface instead of automatically converting every game to terminal output.

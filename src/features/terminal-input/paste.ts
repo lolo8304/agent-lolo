@@ -12,10 +12,17 @@ export class PasteStore {
     return reference;
   }
 
-  submit(line: string): string {
+  submit(line: string, onExpanded?: (line: string) => void): string {
+    let replaced = false;
     // One pass preserves reference-like text inside pasted data literally.
-    const expanded = line.replace(/\{\{insert-\d+\}\}/g, reference => this.values.get(reference) ?? reference);
+    const expanded = line.replace(/\{\{insert-\d+\}\}/g, reference => {
+      const content = this.values.get(reference);
+      if (content === undefined) return reference;
+      replaced = true;
+      return content;
+    });
     this.clear();
+    if (replaced) onExpanded?.(expanded);
     return expanded;
   }
 

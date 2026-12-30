@@ -7,7 +7,7 @@ import replaceLine from '../../../src/tools/filesystem/replace-line.command.ts';
 import { withFileAccess } from '../../../src/features/file-access/index.ts';
 import { runTools } from '../../../src/run-tools.ts';
 import { createGuardRailsFeature } from '../../../src/features/guard-rails/index.ts';
-import { tools } from '../../../src/tools.ts';
+import { tools, runTool } from '../../../src/tools.ts';
 
 test('replaces one guarded line literally while preserving BOM, Unicode and existing line endings', async () => {
   const directory = await realpath(await mkdtemp(join(tmpdir(), 'harness-replace-line-')));
@@ -89,5 +89,29 @@ test('discovery, write approval and protected symlink checks apply to replace_li
     assert.equal(await readFile(target, 'utf8'), 'fixture');
     await withFileAccess(async () => true, () => replaceLine.run(input));
     assert.equal(await readFile(target, 'utf8'), 'edited');
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test('multiline expectedText gives actionable guidance and a corrected single-line call succeeds', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'harness-replace-line-recovery-'));
+  const path = join(directory, 'pong.ts');
+  try {
+    const original = ' \nthis.updateLoopId = null;\n';
+    await writeFile(path, original);
+    const invalid = { path, line: 2, expectedText: ' \nthis.updateLoopId = null;', newText: 'this.updateLoopId = undefined;' };
+    const error = await runTool({ id: 'invalid-line', name: 'replace_line', input: invalid }, [replaceLine]);
+    assert.equal(error.is_error, true);
+    assert.match(error.content as string, /expectedText/);
+    assert.match(error.content as string, /edit_file/);
+    assert.match(error.content as string, /indentation/);
+    assert.equal(await readFile(path, 'utf8'), original);
+    await replaceLine.run({ ...invalid, expectedText: 'this.updateLoopId = null;' });
+    assert.equal(await readFile(path, 'utf8'), ' \nthis.updateLoopId = undefined;\n');
+    const properties = replaceLine.definition.input_schema.properties as Record<string, { pattern?: string }>;
+    for (const field of ['expectedText', 'newText']) {
+      const pattern = new RegExp(properties[field].pattern!);
+      assert.ok(pattern.test('  one line'));
+      for (const text of ['one\ntwo', 'one\n', 'one\r', 'one\r\n']) assert.equal(pattern.test(text), false);
+    }
   } finally { await rm(directory, { recursive: true, force: true }); }
 });

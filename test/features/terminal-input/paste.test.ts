@@ -33,3 +33,19 @@ test('expansion preserves unknown, edited and nested literal references without 
   assert.equal(store.submit(''), '');
   assert.equal(store.submit('{{insert-1}}'), '{{insert-1}}');
 });
+
+test('submission reports the expanded prompt once and clears the store before reporting', () => {
+  const store = new PasteStore();
+  const echoes: string[] = [];
+  store.insert('first\nblock');
+  store.insert('second\r\nblock');
+  const line = store.submit('prefix {{insert-1}} then {{insert-2}}', expanded => {
+    echoes.push(expanded);
+    assert.equal(store.submit('{{insert-1}}'), '{{insert-1}}');
+  });
+  assert.equal(line, 'prefix first\nblock then second\r\nblock');
+  assert.deepEqual(echoes, [line]);
+  store.submit('ordinary text', text => echoes.push(text));
+  store.submit('{{insert-1}}', text => echoes.push(text));
+  assert.equal(echoes.length, 1);
+});

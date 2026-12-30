@@ -35,7 +35,7 @@ agent-lolo -s <uuid>
 
 **Enter** submits; **Shift+Enter** adds a newline. **Option+L** opens sessions, **Option+M** selects and saves a model, and **Option+V** cycles verbosity. Use `/exit`, Ctrl+D or Ctrl+C to quit. Extended shortcuts depend on terminal key reporting.
 
-Multiline clipboard pastes appear as `{{insert-1}}`, `{{insert-2}}`, etc. Enter expands them before sending; pasted newlines never submit the prompt. Single-line pastes stay visible, and the temporary paste store resets after each command.
+Multiline clipboard pastes appear as `{{insert-1}}`, `{{insert-2}}`, etc. Enter expands them and echoes the full prompt as one `input>` console line before sending; the model still receives the original newlines. Pasted newlines never submit the prompt. Single-line pastes stay visible, and the temporary paste store resets after each command.
 
 Configuration and saved sessions live in `$HOME/.harness` (override with `HARNESS_HOME`). Project `.harness/.env` overrides home defaults; process environment and temporary CLI flags take precedence. Sessions save after the first successful Q&A. The agent reads the current repository's `agent.md` as project guidance.
 

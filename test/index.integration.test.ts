@@ -1190,12 +1190,15 @@ test('bracketed pastes hide multiline text, expand on Enter, and reset for every
     session.sendRaw('\r');
     await session.nextPrompt(start);
     assert.equal(fixture.requests[0].messages[0].content, first);
+    assert.match(session.text.slice(start), /input> prefix αlpha βeta between second block suffix\n/);
+    assert.equal((session.text.slice(start).match(/input>/g) ?? []).length, 1);
     const saved = await Session.open({ id: await savedSessionId(home), model: MODEL, home });
     assert.equal(saved.data.messages[0].content, first, 'the model and saved history get expanded text');
     start = session.text.length;
     session.send('{{insert-1}}');
     await session.nextPrompt(start);
     assert.equal(fixture.requests[1].messages.at(-1)!.content, '{{insert-1}}');
+    assert.doesNotMatch(session.text.slice(start), /input>/);
     start = session.text.length;
     session.sendRaw(`\u001b[200~${next}\u001b[201~`);
     await session.waitFor(() => session.text.slice(start).includes('{{insert-1}}') ? true : undefined);
@@ -1203,6 +1206,7 @@ test('bracketed pastes hide multiline text, expand on Enter, and reset for every
     session.sendRaw('\r');
     await session.nextPrompt(start);
     assert.equal(fixture.requests[2].messages.at(-1)!.content, next);
+    assert.match(session.text.slice(start), /input> next command\n/);
     start = session.text.length;
     session.sendRaw('\u001b[200~single line\u001b[201~');
     await session.waitFor(() => session.text.slice(start).includes('single line') ? true : undefined);
@@ -1211,6 +1215,7 @@ test('bracketed pastes hide multiline text, expand on Enter, and reset for every
     session.sendRaw('\r');
     await session.nextPrompt(start);
     assert.equal(fixture.requests[3].messages.at(-1)!.content, 'single line');
+    assert.doesNotMatch(session.text.slice(start), /input>/);
     assert.equal(await session.exit(), 0);
     assert.deepEqual(fixture.errors, []);
   } finally {

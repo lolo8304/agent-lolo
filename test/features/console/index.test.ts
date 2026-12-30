@@ -159,3 +159,12 @@ test('context notices follow live verbosity, sanitize paths and use the phase lo
   await createConsoleFeature({ verbose: 1, color: false, write: text => plain.push(text) }).onContextAdded?.(notice);
   assert.doesNotMatch(plain[0], /\u001b/);
 });
+
+test('expanded paste echo is one plain text line even at verbosity zero', () => {
+  const output: string[] = [];
+  const feature = createConsoleFeature({ verbose: 0, color: false, write: text => output.push(text) });
+  feature.echoPrompt('prefix first\nblock then second\r\nblock\rthird\tend\u2028last\u2029line\u001b]52;c;HIDDEN\u0007\u001b[2J');
+  assert.deepEqual(output, ['input> prefix first block then second block third end last line\n']);
+  feature.echoPrompt('# heading **literal**&#10;next');
+  assert.equal(output[1], 'input> # heading **literal** next\n');
+});
