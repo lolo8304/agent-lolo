@@ -10,6 +10,12 @@ For a demonstrated bug, reproduce it with a failing regression test before the f
 
 Use strict, maintainable TypeScript compatible with the configured runtime. In native Node.js 26 type-stripping projects, use ES modules, explicit type-only imports and erasable syntax. Reuse existing helpers rather than duplicating execution or policy logic. Never weaken selected guard rails to make code work.
 
+## Import statements at the top
+
+Always use ES module import statements for dependencies and collect all imports at the top of the file, after any required shebang, header or module directive and before declarations or executable code. Do not insert imports in the middle of a file, inside functions/classes or inside test callbacks. Do not use require(), inline import('module').Type expressions or dynamic import() calls merely to avoid top-level imports; use top-level import type for type-only dependencies.
+
+When editing a file, move scattered imports into its top import section, merge duplicate imports and remove unused bindings. Follow the repository's grouping convention, typically Node built-ins, external packages and local modules, separated by blank lines. Prefer node: specifiers for Node built-ins and preserve the import extensions required by the actual runtime/build configuration. Keep side-effect import order and initialization requirements intact; do not blindly alphabetize imports whose ordering matters. Run the project's type check and affected tests after reorganizing dependencies.
+
 For replace_line, read the target first and copy exactly the addressed 1-based line into expectedText, preserving spaces/tabs but omitting every CR/LF and neighboring line. newText must also be one line with the intended indentation. Do not prepend a preceding blank line or trim indentation to make an edit pass. If either text spans multiple lines, use edit_file with exact oldText/newText instead. On an invalid or stale-line error, reread the relevant content and correct the arguments rather than retrying the same call.
 
 ## Interactive terminal games
