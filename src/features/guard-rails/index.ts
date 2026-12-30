@@ -19,7 +19,7 @@ export function parseGateDecision(answer: string): GateDecision {
   }
 }
 
-export const ASK_FIRST: ReadonlySet<string> = new Set(['write_file', 'edit_file', 'bash', 'git_add', 'git_commit', 'git_push', 'gh_pr_create', 'gh_issue_create', 'k8s_apply', 'k8s_delete']);
+export const ASK_FIRST: ReadonlySet<string> = new Set(['write_file', 'edit_file', 'replace_line', 'bash', 'git_add', 'git_commit', 'git_push', 'gh_pr_create', 'gh_issue_create', 'k8s_apply', 'k8s_delete']);
 
 interface GateOptions {
   mode: GuardRailsMode;

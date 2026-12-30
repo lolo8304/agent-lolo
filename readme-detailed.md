@@ -203,11 +203,30 @@ This example denies calls that need confirmation; the CLI supplies an interactiv
 
 Tools are organized by domain, with matching folders under `test/tools/`:
 
-- `src/tools/filesystem/`: `read_file`, `write_file`, `list_files`, `edit_file`.
+- `src/tools/filesystem/`: `read_file`, `write_file`, `list_files`, `edit_file`, `replace_line`, `delete_file`.
 - `src/tools/shell/`: `bash`, which executes commands using `/bin/bash`.
 - `src/tools/math/`: `calculate`.
 
 The factory discovers command modules recursively. `list_files` lists immediate directory entries including hidden files. `edit_file` replaces exact text in an existing UTF-8 file; ambiguous matches require `replaceAll: true`. In simple mode, reads and listing are allowed; writes, edits, and Bash require approval. Strict mode asks for every tool.
+
+### Replace one line
+
+Use `replace_line` when the edit targets a known line number; use `edit_file` for an exact text fragment or a multiline block, and `write_file` for whole-file replacement. Shell tools such as `sed` can also edit lines, but the dedicated operation provides validated arguments and a stale-text check without shell quoting.
+
+Read the file first, then supply its 1-based line number and exact current text without the line ending:
+
+```json
+{
+  "path": "src/config.ts",
+  "line": 12,
+  "expectedText": "const enabled = false;",
+  "newText": "const enabled = true;"
+}
+```
+
+`replace_line` changes only that existing line's content and preserves LF, CRLF or CR separators, mixed endings, a final newline, and any initial UTF-8 BOM. Text arguments cannot contain CR/LF. Empty `newText` clears the content without removing any separator; clearing an unterminated last line leaves the file ending at the preceding separator, or empty when it was the only line. A trailing newline is not an extra editable line, and an empty file has no lines. Input and resulting files are limited to 1 MiB; invalid UTF-8, a missing line or mismatched `expectedText` fails before writing. The result is `{ "path": "<resolved path>", "line": 12, "changed": true }`; identical text returns `changed: false`.
+
+The tool declares write permission, requires the normal approvals in simple/strict modes, and uses existing protected-file, symlink, opened-descriptor and Linux hard-link checks. Off mode retains its existing policy. Writes use the checked file descriptor and preserve the file's permissions; they are in-place, not an atomic rename or a transaction against concurrent writers. `expectedText` checks the line read by the operation but cannot prevent another process changing the file afterward.
 
 Task guard rails also bound model work:
 

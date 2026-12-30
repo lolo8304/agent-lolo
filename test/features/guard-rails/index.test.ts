@@ -54,9 +54,9 @@ test('strict asks for reads too; denies explicit rejection and prompt failures',
 test('known write, edit, and bash tools ask even if incorrectly marked read-only', async () => {
   let prompts = 0;
   const feature = createGuardRailsFeature({ mode: 'simple', confirm: async () => { prompts++; return false; } });
-  for (const name of ['write_file', 'edit_file', 'bash']) {
+  for (const name of ['write_file', 'edit_file', 'replace_line', 'bash']) {
     const command = defineTool({ name, description: 'test', schema: z.object({}), permission: 'read', run: () => null });
     assert.equal(await feature.authorizeTool?.({ ...call, name }, command), false);
   }
-  assert.equal(prompts, 3);
+  assert.equal(prompts, 4);
 });

@@ -62,6 +62,7 @@ npm run test:coverage
 Unit tests reject real timers and known external-input APIs throughout executed calls, including nested methods. Use injected fixed results or mocked timers; controlled adapter fixtures belong in `*.integration.test.ts` and run with `npm run test:integration`.
 
 - [Detailed README](readme-detailed.md): full configuration, sessions, shortcuts, tools, authentication and security boundaries.
+- [Line replacement](readme-detailed.md#replace-one-line): replace a numbered line with an expected-text check.
 - [Architecture](agent.md), [extension workflows](skills.md), and [contributor instructions](AGENTS.md).
 - [Security review](security_best_practices_report.md).
 - [GitHub repository](https://github.com/lolo8304/agent-lolo).

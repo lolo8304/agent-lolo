@@ -77,6 +77,8 @@ The security skill supports JavaScript/TypeScript, but its current reference set
 
 ## Add a command
 
+For existing file edits, prefer `replace_line({ path, line, expectedText, newText })` for a numbered line with a stale-text check, `edit_file` for exact fragments/blocks, and `write_file` for whole-file content. `replace_line` preserves line endings/BOM, requires single-line arguments, and clears line content for an empty replacement without removing separators. Read first, keep changes focused, and respect write/protected-file approvals. See [the tool reference](readme-detailed.md#replace-one-line).
+
 1. Choose a domain under `src/tools/` and default-export a validated command from `<name>.command.ts`.
 2. Describe the operation and its boundaries. Use a strict Zod object and explicit read/write/delete/execute permission.
 3. Reuse shared process, authentication and file helpers. For remote work, select the right auth adapter; never accept a raw token from the model.

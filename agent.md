@@ -56,6 +56,7 @@ To add a tool, create `src/tools/example.command.ts`, default-export a command c
 | `calculate` | Add, subtract, multiply, or divide; reject division by zero and nonfinite results |
 | `read_file` | Read a regular file as UTF-8, bounded to 1 MiB, closing its handle on success or failure |
 | `write_file` | Create missing parent directories and replace file content with UTF-8 text |
+| `replace_line` | Replace a 1-based line only when expected text matches; preserve separators/BOM and enforce 1 MiB UTF-8 limits |
 | `bash` | Run `/bin/bash` with optional working directory and timeout; capture stdout, stderr, exit code, and signal |
 
 Relative file paths and shell working directories resolve from the Node process's working directory. Shell execution defaults to 30 seconds and accepts up to 120 seconds. Each output stream is limited to 1 MiB. Nonzero exits and execution failures become tool errors containing captured output and execution details.
@@ -126,9 +127,11 @@ The runner receives a tool factory or command list, optional features, and an `e
 
 ## Tool domains
 
-Commands live in domain subfolders: `filesystem` contains `read_file`, `write_file`, `list_files`, and `edit_file`; `shell` contains `bash`; `math` contains `calculate`. The factory recursively scans actual directories in sorted order and does not traverse directory symlinks. Tool names remain globally unique. Tests mirror each domain folder.
+Commands live in domain subfolders: `filesystem` contains `read_file`, `write_file`, `list_files`, `edit_file`, `replace_line`, and `delete_file`; `shell` contains `bash`; `math` contains `calculate`. The factory recursively scans actual directories in sorted order and does not traverse directory symlinks. Tool names remain globally unique. Tests mirror each domain folder.
 
 `list_files` is read-only and lists one directory level with sorted entry names and types. `edit_file` has write permission and performs literal text replacement: no match or multiple matches without `replaceAll` fails before writing. Replacement strings are literal, and empty replacements delete matched text. The shell tool is now named `bash` and invokes `/bin/bash`; it retains timeout, output limits, and execution permission.
+
+`replace_line` is a write command with a strict Zod schema: path, positive safe 1-based line, required expectedText and literal newText, both without CR/LF. It reads at most 1 MiB plus a growth-detection byte through openSafeFile, rejects invalid UTF-8, and checks the exact current line before writing. Line scanning preserves mixed LF/CRLF/CR endings, the final newline and BOM. Empty input has no lines; a trailing separator is not an extra line. Empty replacement clears content without removing separators (and may leave an empty file when clearing its only line), while identical text skips the write. Both original and resulting sizes are bounded to 1 MiB. It reuses replaceFileContents on the checked descriptor, so existing link/protected-target checks remain intact; expected text is a stale-read safeguard, not a lock or atomic transaction. Results contain only path, line and changed. ASK_FIRST includes replace_line as a source-level write check; existing simple-mode user lists are not broadened.
 
 
 ## Per-task budgets and approval gate
