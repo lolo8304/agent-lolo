@@ -74,6 +74,14 @@ Guidance is included in the system context alongside the harness instructions, r
 
 Project guidance cannot grant permissions or bypass guard rails. Protected symlink/hard-link targets use the existing file-approval checks. Nonregular files, invalid UTF-8, and guidance larger than 64 KiB fail clearly instead of silently truncating instructions.
 
+## Runtime TypeScript skills
+
+The agent ships five Markdown skills under `skills/`: repository initialization (`src/` and mirrored `test/` defaults), writing code, build/type checks, sequential command-line testing and running code. With `SKILLS=1` (default), it also discovers `skills/skill-*.md` in your current repository; matching filenames override bundled workflows.
+
+Selection runs before inference at every new manual prompt, including after resuming a session. It matches each file's declared trigger words/phrases or an explicit name such as `$typescript-test` or `skill-typescript-test.md`, without an extra model call. Selected text is added to the outgoing request's latest user message; the retained transcript and session checkpoints stay unchanged. Tool rounds reuse the selection, while the next manual prompt reloads edited files and replaces the selection. Phase workers select using their own brief.
+
+Set `SKILLS=0` to disable the default loader, or use `new Agent({ skills: false })` programmatically. Reads obey existing protected-file approvals, including resolved links. Skills cannot approve commands or override guard rails. Selection is keyword-based and may match incidental or negated mentions; file validation limits keep catalogs bounded. See [skills.md](skills.md#runtime-markdown-skills) for the metadata format, limits, examples and extension rules.
+
 ## Sessions and keyboard picker
 
 Every interactive run allocates a UUID in memory. Only after the first Q&A completes successfully does it save the session in `$HOME/.harness/sessions/<uuid>/context.json`. The file contains the full conversation, tool calls/results, originating directory, model name, timestamps and an optional short title. Exiting, pausing or interrupting before a completed first answer leaves no saved session. New session IDs are not announced at startup. After the first successful Q&A, a local, sanitized excerpt of the first question becomes the permanent title (up to 64 graphemes); it requires no extra model call. After the first completed Q&A, checkpoints are saved around model/tool rounds and when later turns finish or pause. Session data is plaintext and can contain sensitive tool output; it receives the same private permissions and protected-read checks as other sensitive state. Phase workers keep their fresh histories; the lead session retains their returned notes.

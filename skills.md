@@ -2,7 +2,40 @@
 
 These workflows apply to [agent-lolo](https://github.com/lolo8304/agent-lolo), whose npm package and global CLI command are named `agent-lolo`. Run `npm run install:global` from the checkout to install the command.
 
-This file documents engineering workflows and product capabilities. It does not automatically load or execute skill files or grant tools additional permissions. Contributor instructions live in [AGENTS.md](AGENTS.md); implementation architecture lives in [agent.md](agent.md).
+This file documents engineering workflows and product capabilities. The runtime loads selected Markdown skills as described below; this guide itself is not automatically executed and skills never grant tool permissions. Contributor instructions live in [AGENTS.md](AGENTS.md); implementation architecture lives in [agent.md](agent.md).
+
+## Runtime Markdown skills
+
+By default (`SKILLS=1`), the agent discovers bundled `skills/skill-*.md` files plus files in the current repository's `skills/` directory. A repository file with the same filename overrides its bundled counterpart. Discovery is nonrecursive. Filenames must match `skill-<letters-digits-hyphens>.md`; names are case insensitive, start with a letter or digit and contain up to 64 characters after `skill-`. Set `SKILLS=0` in your environment or configuration to disable the default feature; programmatic callers can pass `skills: false` to `Agent`.
+
+| Built-in file | Use |
+| --- | --- |
+| [skill-typescript-init.md](skills/skill-typescript-init.md) | Initialize a repository; default to `src/` and mirrored `test/` |
+| [skill-typescript-write.md](skills/skill-typescript-write.md) | Implement, fix or refactor TypeScript |
+| [skill-typescript-build.md](skills/skill-typescript-build.md) | Check types or build using existing scripts |
+| [skill-typescript-test.md](skills/skill-typescript-test.md) | Run command-line verification sequentially and inspect every result |
+| [skill-typescript-run.md](skills/skill-typescript-run.md) | Launch code using the existing runtime and project scripts |
+
+A skill starts with two plain-text metadata fields, followed by its Markdown instructions:
+
+```markdown
+---
+description: Verify the repository's TypeScript code.
+triggers: test, tests, verify, npm test
+---
+# Test the project
+
+Inspect package.json, then run each required CLI check sequentially.
+Wait for each result before starting the next command.
+```
+
+This is a small metadata format, not a general YAML parser: use one description line and one comma-separated triggers line, without YAML quoting or lists. Description must be nonempty and at most 240 characters; provide 1–32 nonempty triggers of at most 80 characters each. The body must be nonempty UTF-8 Markdown. Each file is limited to 32 KiB, the discovered catalog to 32 files and 128 KiB before overrides. Other filenames are ignored. Invalid skill files fail the turn clearly rather than being silently truncated.
+
+Before the first model request for each manual user prompt, the feature reloads the catalog and selects all skills whose literal trigger words or phrases appear in that prompt. Matching ignores case and respects word boundaries. Explicit `$typescript-test` or `skill-typescript-test.md` mentions also select a skill. Multiple skills can match; this is keyword routing, not semantic classification, and can include a skill mentioned in a negation. Specific phrases and explicit names help avoid ambiguous matches.
+
+Selected instructions are appended to the latest user message in the outgoing model request projection. The original prompt, complete assistant blocks and grouped tool results remain unchanged in retained history and session checkpoints. Selection stays stable during model/tool rounds, is recomputed for every new manual prompt (including after resuming a session), and refreshes edited or deleted files at that boundary. No stale selection is carried into an unrelated next prompt, and no synthetic user/assistant turns are added. Phase workers select from their own brief with fresh state and no lead conversation history.
+
+Selection uses no extra model calls and executes no commands. Skills are repository data subordinate to the user request and harness policy; approvals, protected-file checks, cancellation and task budgets remain in force. File reads reuse safe opened-descriptor/link checks and require informed approval for protected targets before their contents enter model input. Test commands already execute sequentially through the tool runner; the testing skill also instructs the model to wait for each command's result. These instructions are workflow guidance, not an OS sandbox or a guarantee about arbitrary commands' internal concurrency.
 
 ## Development skills
 
@@ -31,6 +64,7 @@ The security skill supports JavaScript/TypeScript, but its current reference set
 | Guard rails | `src/features/guard-rails/` | Use the common approval gate; retain mandatory one-time delete approval |
 | File access | `src/features/file-access/` | Check lexical, canonical and opened targets; prompt for protected access in guarded modes |
 | Project guidance | `src/features/guidance/` | One hashed session snapshot; update on changed content at new turns; use protected-file checks; keep raw messages clean |
+| Runtime skills | `src/features/skills/`, `skills/` | Select bundled and repository Markdown skills per user turn, use safe reads, project into messages without mutating retained history, fork fresh phase state |
 | Shared picker/models | `src/features/picker/`, `src/features/models/` | Fixed trusted controls, sanitized labels, active dots, fresh delete confirmation, explicit-only default persistence |
 | Context | `src/features/context/` | Support none/own/ollama, avoid unsupported provider claims, preserve raw history |
 | Phases | `src/features/phases/` | Fork context and console state; share session authorization and root budgets |

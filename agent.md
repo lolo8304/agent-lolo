@@ -33,6 +33,14 @@ The application runs TypeScript directly on Node.js 26 using native type strippi
 
 The model does not retain conversation state between requests. The harness owns memory; it is not persisted; the context feature can compact the request projection while retaining the full transcript. Concurrent turns on the same harness are rejected. Dependencies are injected through `createMessage`, allowing tests to control model responses without accessing Ollama.
 
+## Runtime skill selection
+
+`src/features/skills/index.ts` supplies `createSkillsFeature`, installed by `Agent` unless `skills: false`, `SKILLS=0`, or an explicitly supplied `skills:markdown` feature replaces it. The five bundled `skills/skill-typescript-*.md` workflows cover initialization, implementation, build/type checks, sequential CLI testing and running. Global npm packaging includes this directory. Project `skills/skill-*.md` files override bundled files by case-insensitive name.
+
+At each new manual user turn, the feature reads and validates the catalog, matches literal case-insensitive trigger phrases or explicit `$<name>`/filename references, and caches the selection for that turn's tool rounds. It makes no classifier model calls. Each file has simple `description:` and comma-separated `triggers:` metadata between `---` lines, followed by nonempty Markdown. Bounds are 32 files total, 32 KiB per UTF-8 file and 128 KiB total before overrides. Safe directory resolution and `openSafeFile` enforce existing protected-target, symlink, Linux descriptor and hard-link checks. Invalid, oversized or denied files fail the turn rather than entering context silently.
+
+The feature appends selected guidance to the latest manual user message only in request projections, before context compaction. Retained history, checkpoint callbacks and tool-use/result groups remain untouched. Each new prompt discards the previous selection and reloads current files; resumed sessions recompute it too. Phase `fork()` creates fresh selection state using the worker's own brief, while normal authorization and root/phase budgets remain shared. Skills do not grant permissions, execute commands or create sessions. Keyword routing is intentionally limited; explicit names and specific triggers improve precision. The full format and limits are in [skills.md](skills.md#runtime-markdown-skills).
+
 ## Command pattern and factory
 
 A `ToolCommand` contains an Anthropic tool `definition` and an asynchronous `run(input)` method. `defineTool` constructs a command from a name, description, Zod object schema, and handler. It converts the schema to JSON Schema for the model and validates unknown inputs before invoking the handler.

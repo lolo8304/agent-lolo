@@ -1,5 +1,6 @@
 import { preloadOllama } from './features/ollama/preload.ts';
 import { createGuidanceFeature, type GuidanceSnapshot } from './features/guidance/index.ts';
+import { createSkillsFeature } from './features/skills/index.ts';
 import { withCancellation } from './features/cancellation/index.ts';
 import Anthropic from '@anthropic-ai/sdk';
 import { verifyOllama, localOllamaURL } from './features/ollama/index.ts';
@@ -19,6 +20,7 @@ export interface AgentOptions {
   streaming?: boolean;
   ready?: Promise<void>;
   guidance?: { snapshot?: GuidanceSnapshot; onChange?: (snapshot: GuidanceSnapshot) => void | Promise<void> };
+  skills?: boolean;
   initialMessages?: readonly Anthropic.MessageParam[];
   onHistoryChange?: (messages: readonly Anthropic.MessageParam[]) => Promise<void>;
   system?: string;
@@ -95,7 +97,16 @@ export class Agent {
         return true;
       },
     })];
-    const allFeatures = [...guidance, ...context, ...features];
+    const skills = (options.skills ?? process.env.SKILLS !== '0') && !features.some(feature => feature.name === 'skills:markdown') ? [createSkillsFeature({
+      authorize: async access => {
+        const guards = features.filter(feature => feature.authorizeFile);
+        if (!guards.length) return process.env.GUARD_RAILS === 'off';
+        const call = { name: 'read_file', id: 'skills:markdown', input: { path: access.path } };
+        for (const feature of guards) if (!await feature.authorizeFile!(access, call)) return false;
+        return true;
+      },
+    })] : [];
+    const allFeatures = [...guidance, ...skills, ...context, ...features];
     const system = options.system ?? CONTEXT.system;
     const tools = options.tools ?? defaultTools;
     const phasesEnabled = options.phases ?? process.env.PHASES === '1';

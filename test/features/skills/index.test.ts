@@ -1,0 +1,152 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, writeFile, rm, symlink } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { ModelRequest } from '../../../src/features/feature.ts';
+import { createSkillsFeature } from '../../../src/features/skills/index.ts';
+
+const request = (text: string): ModelRequest => ({ model: 'test', max_tokens: 100, system: 'Base rules', messages: [{ role: 'user', content: text }] });
+const noModel = async (): Promise<never> => { throw new Error('Selection must not call a model'); };
+const skill = (triggers: string, body: string) => `---\ndescription: Fixture workflow\ntriggers: ${triggers}\n---\n${body}`;
+
+test('built-in TypeScript skills match tasks and explicit names without changing the transcript', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'harness-skills-'));
+  try {
+    const feature = createSkillsFeature({ directory: root });
+    for (const [prompt, name, evidence] of [
+      ['Initialize a TypeScript repository', 'typescript-init', 'src/'],
+      ['Implement a parser', 'typescript-write', 'test/'],
+      ['Build the code', 'typescript-build', 'npm run build'],
+      ['Test the code', 'typescript-test', 'sequential'],
+      ['Run the code', 'typescript-run', 'npm start'],
+      ['Use $typescript-test', 'typescript-test', 'sequential'],
+    ]) {
+      const original = request(prompt);
+      const before = structuredClone(original);
+      const result = await feature.beforeModelRequest!(original, noModel);
+      assert.match(JSON.stringify(result.messages), new RegExp(`skill-${name}\\.md`));
+      assert.ok(JSON.stringify(result.messages).includes(evidence));
+      assert.equal(result.system, original.system);
+      assert.deepEqual(original, before);
+    }
+    const unrelated = request('What is the capital of France?');
+    assert.equal(await feature.beforeModelRequest!(unrelated, noModel), unrelated);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('repository skills override built-ins, refresh on manual turns, and preserve complete tool blocks', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'harness-skills-refresh-'));
+  await mkdir(join(root, 'skills'));
+  const path = join(root, 'skills', 'skill-typescript-test.md');
+  try {
+    await writeFile(path, skill('test', 'CUSTOM_FIRST'));
+    const feature = createSkillsFeature({ directory: root });
+    const original = request('Test the code');
+    const first = await feature.beforeModelRequest!(original, noModel);
+    assert.match(JSON.stringify(first.messages), /CUSTOM_FIRST/);
+    assert.doesNotMatch(JSON.stringify(first.messages), /npm run test:coverage/);
+    await writeFile(path, skill('test', 'CUSTOM_SECOND'));
+    const assistant: ModelRequest['messages'][number] = { role: 'assistant', content: [{ type: 'tool_use', id: 'one', name: 'calculate', input: {} }] };
+    const results: ModelRequest['messages'][number] = { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'one', content: '5' }] };
+    const round = { ...original, messages: [...original.messages, assistant, results] };
+    const same = await feature.beforeModelRequest!(round, noModel);
+    assert.match(JSON.stringify(same.messages), /CUSTOM_FIRST/);
+    assert.equal(same.messages[1], assistant);
+    assert.equal(same.messages[2], results);
+    const next = await feature.beforeModelRequest!({ ...round, messages: [...round.messages, { role: 'user', content: 'Test again' }] }, noModel);
+    assert.match(JSON.stringify(next.messages), /CUSTOM_SECOND/);
+    assert.doesNotMatch(JSON.stringify(next.messages), /CUSTOM_FIRST/);
+    const unrelated = request('hello');
+    assert.equal(await feature.beforeModelRequest!(unrelated, noModel), unrelated);
+    await rm(path);
+    const fallback = await feature.beforeModelRequest!(request('Test the code'), noModel);
+    assert.match(JSON.stringify(fallback.messages), /npm run test:coverage/);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('block prompts, multiple matches, and phase forks get fresh selection without duplicate blocks', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'harness-skills-blocks-'));
+  try {
+    const feature = createSkillsFeature({ directory: root });
+    const original: ModelRequest = { ...request(''), messages: [{ role: 'user', content: [{ type: 'text', text: 'Build and test the code' }] }] };
+    const result = await feature.beforeModelRequest!(original, noModel);
+    const text = JSON.stringify(result.messages);
+    assert.match(text, /skill-typescript-build/);
+    assert.match(text, /skill-typescript-test/);
+    assert.deepEqual((original.messages[0].content as unknown[]).length, 1);
+    const same = await feature.beforeModelRequest!(original, noModel);
+    assert.deepEqual(same, result);
+    const worker = feature.fork!('worker');
+    const phase = await worker.beforeModelRequest!(request('Run the code'), noModel);
+    assert.match(JSON.stringify(phase.messages), /skill-typescript-run/);
+    assert.doesNotMatch(JSON.stringify(phase.messages), /skill-typescript-test/);
+    const empty: ModelRequest = { ...request(''), messages: [] };
+    assert.equal(await feature.beforeModelRequest!(empty, noModel), empty);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('skill reads require protected-target approval and validate content before including it', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'harness-skills-safe-'));
+  await mkdir(join(root, 'skills'));
+  await mkdir(join(root, '.ssh'));
+  const path = join(root, 'skills', 'skill-custom.md');
+  try {
+    await writeFile(join(root, '.ssh', 'synthetic'), skill('probe', 'SYNTHETIC_ONLY'));
+    await symlink(join(root, '.ssh', 'synthetic'), path);
+    let approvals = 0;
+    const feature = createSkillsFeature({ directory: root, authorize: async () => { approvals++; return false; } });
+    await assert.rejects(async () => feature.beforeModelRequest!(request('probe'), noModel), /Protected file access denied/);
+    assert.ok(approvals > 0);
+    const allowed = await createSkillsFeature({ directory: root, authorize: async () => true }).beforeModelRequest!(request('probe'), noModel);
+    assert.match(JSON.stringify(allowed.messages), /SYNTHETIC_ONLY/);
+    await rm(path);
+    for (const [contents, pattern] of [
+      ['Missing metadata', /metadata/],
+      [skill('', 'body'), /triggers/],
+      [skill('probe', ''), /body/],
+      ['x'.repeat(33 * 1024), /32 KiB/],
+      [Buffer.from([0xff]), /encoded data/],
+    ] as const) {
+      await writeFile(path, contents);
+      await assert.rejects(async () => createSkillsFeature({ directory: root }).beforeModelRequest!(request('probe'), noModel), pattern);
+    }
+    await rm(path);
+    await mkdir(path);
+    await assert.rejects(async () => createSkillsFeature({ directory: root }).beforeModelRequest!(request('probe'), noModel), /regular file/);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('catalog limits reject excessive files and total bytes without model calls', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'harness-skills-limits-'));
+  await mkdir(join(root, 'skills'));
+  try {
+    for (let index = 0; index < 28; index++) await writeFile(join(root, 'skills', `skill-fixture-${index}.md`), skill('probe', 'body'));
+    await assert.rejects(async () => createSkillsFeature({ directory: root }).beforeModelRequest!(request('probe'), noModel), /32 file/);
+    await rm(join(root, 'skills'), { recursive: true });
+    await mkdir(join(root, 'skills'));
+    for (let index = 0; index < 5; index++) await writeFile(join(root, 'skills', `skill-large-${index}.md`), skill('probe', 'x'.repeat(25 * 1024)));
+    await assert.rejects(async () => createSkillsFeature({ directory: root }).beforeModelRequest!(request('probe'), noModel), /128 KiB/);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('skill trigger phrases use literal word boundaries and ignore unrelated filenames', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'harness-skills-literal-'));
+  await mkdir(join(root, 'skills'));
+  try {
+    await writeFile(join(root, 'skills', 'notes.md'), 'Not a skill');
+    await writeFile(join(root, 'skills', 'skill-custom.md'), skill('a+b, exact phrase', 'LITERAL_SENTINEL'));
+    const feature = createSkillsFeature({ directory: root });
+    for (const prompt of ['please a+b', 'EXACT PHRASE', 'skill-custom.md']) {
+      assert.match(JSON.stringify((await feature.beforeModelRequest!(request(prompt), noModel)).messages), /LITERAL_SENTINEL/);
+    }
+    for (const prompt of ['aaaab', 'preexact phrasepost', 'contest']) {
+      const original = request(prompt);
+      assert.equal(await feature.beforeModelRequest!(original, noModel), original);
+    }
+    await rm(join(root, 'skills'), { recursive: true });
+    await mkdir(join(root, '.ssh'));
+    await symlink(join(root, '.ssh'), join(root, 'skills'), process.platform === 'win32' ? 'junction' : 'dir');
+    await assert.rejects(async () => createSkillsFeature({ directory: root, authorize: async () => false }).beforeModelRequest!(request('probe'), noModel), /Protected file access denied/);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

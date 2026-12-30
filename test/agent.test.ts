@@ -191,3 +191,18 @@ test('default library transport preloads its model once before sending conversat
     assert.deepEqual(fixture.errors, []);
   } finally { await fixture.close(); }
 });
+
+test('agent selects skills in outgoing messages while retained history stays clean, with an explicit opt-out', async () => {
+  for (const skills of [true, false]) {
+    let calls = 0;
+    const agent = new Agent({ skills, model: 'test', tools: [], phases: false, contextStrategy: 'none', createMessage: async request => {
+      calls++;
+      if (skills && calls === 1) assert.match(JSON.stringify(request.messages), /skill-typescript-test\.md/);
+      else assert.doesNotMatch(JSON.stringify(request.messages), /Selected skill guidance/);
+      return response([{ type: 'text', text: 'done' }]);
+    } });
+    await agent.runAgent('Test the code');
+    await agent.runAgent('hello');
+    assert.deepEqual(agent.messages.map(message => message.content), ['Test the code', [{ type: 'text', text: 'done' }], 'hello', [{ type: 'text', text: 'done' }]]);
+  }
+});

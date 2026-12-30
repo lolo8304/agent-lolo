@@ -1,0 +1,13 @@
+---
+description: Initialize or scaffold a TypeScript repository with a clear source and test layout.
+triggers: init, initialize, initialise, scaffold, new repository, new project, setup repository
+---
+# Initialize a TypeScript repository
+
+Inspect the working directory, existing package.json, agent.md and project conventions before changing files. Preserve existing code, package manager, scripts and user configuration. Do not initialize Git, install dependencies, or overwrite files unless needed for the user request and authorized by the normal tool policy.
+
+Use src/ for application code and test/ for tests, mirroring the source tree. Keep test files out of src/. Start with src/index.ts and test/index.test.ts when there is no existing layout.
+
+For a new Node.js 26 project, prefer ES modules, strict TypeScript and erasableSyntaxOnly. Native Node type stripping runs .ts files without a compilation step. Supply a check script using tsc --noEmit, a start script pointing to src/index.ts, and a test script using the existing test runner or Node's built-in runner. Add a build script only if emitted JavaScript is actually needed. Follow existing frameworks and runtime constraints in established projects.
+
+Create only the requested structure. Explain the resulting scripts and verify the scaffold using command-line checks sequentially. Do not commit, push, authenticate accounts, or create remote resources merely to validate setup.

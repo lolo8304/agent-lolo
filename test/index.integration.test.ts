@@ -429,7 +429,11 @@ test('iTerm2 negotiation enables modifyOtherKeys and fragmented Shift+Enter neve
     session.sendRaw('Second line\r');
     await session.nextPrompt(continuation);
     assert.equal(fixture.requests.length, 1);
-    assert.equal(fixture.requests[0].messages[0].content, 'Fix uppercase A\nSecond line');
+    const projected = fixture.requests[0].messages[0].content as string;
+    assert.equal(projected.split('\n\nSelected skill guidance for this user turn')[0], 'Fix uppercase A\nSecond line');
+    assert.match(projected, /skill-typescript-write\.md/);
+    const saved = await Session.open({ id: await savedSessionId(state), model: MODEL, home: state });
+    assert.equal(saved.data.messages[0].content, 'Fix uppercase A\nSecond line');
     assert.ok(session.stdout.includes('\u001b[>4;0m'), 'restore extended reporting after input');
     assert.equal(await session.exit(), 0);
     assert.deepEqual(fixture.errors, []);
@@ -1106,6 +1110,44 @@ for (const limit of [1, 2]) {
       assert.equal(await session.nextPrompt(start), 'user');
       assert.match(session.text.slice(start), /MODEL_ACK:continue/);
       assert.match(JSON.stringify(fixture.requests.at(-1)?.messages), /retained tool output/);
+      assert.equal(await session.exit(), 0);
+      assert.deepEqual(fixture.errors, []);
+    } finally {
+      await session.dispose();
+      await fixture.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+}
+
+for (const enabled of ['0', '1']) {
+  test(`CLI SKILLS=${enabled} refreshes repository skills at each manual prompt`, { timeout: 15000 }, async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'harness-cli-skills-')));
+    const home = join(root, 'state');
+    const directory = join(root, 'skills');
+    await mkdir(directory);
+    const path = join(directory, 'skill-custom.md');
+    await writeFile(path, '---\ndescription: A fixture skill\ntriggers: hello\n---\nSKILL_VERSION_A');
+    const fixture = await modelServer({ hello: {}, again: {} });
+    const session = new CLISession(root, { ...process.env, HARNESS_HOME: home, MODEL, OLLAMA_BASE_URL: fixture.url,
+      GUARD_RAILS: 'simple', PHASES: '0', SKILLS: enabled, CONTEXT_STRATEGY: 'none', VERBOSE: '0' });
+    try {
+      assert.equal(await session.nextPrompt(0), 'user');
+      for (const [prompt, version] of [['hello', 'A'], ['again', 'B']]) {
+        if (version === 'B') await writeFile(path, '---\ndescription: A fixture skill\ntriggers: again\n---\nSKILL_VERSION_B');
+        const start = session.text.length;
+        session.send(prompt);
+        assert.equal(await session.nextPrompt(start), 'user');
+        assert.match(session.text.slice(start), new RegExp(`MODEL_ACK:${prompt}`));
+        const latest = JSON.stringify(fixture.requests.at(-1)!.messages);
+        if (enabled === '1') {
+          assert.match(latest, new RegExp(`SKILL_VERSION_${version}`));
+          if (version === 'B') assert.doesNotMatch(latest, /SKILL_VERSION_A/);
+        } else assert.doesNotMatch(latest, /SKILL_VERSION|Selected skill guidance/);
+      }
+      const saved = await Session.open({ id: await savedSessionId(home), model: MODEL, home });
+      assert.doesNotMatch(JSON.stringify(saved.data.messages), /SKILL_VERSION|Selected skill guidance/);
+      assert.equal(saved.data.messages.length, 4);
       assert.equal(await session.exit(), 0);
       assert.deepEqual(fixture.errors, []);
     } finally {

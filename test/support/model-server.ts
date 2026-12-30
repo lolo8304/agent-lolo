@@ -63,7 +63,7 @@ export async function modelServer(scenarios: Record<string, Scenario>, options: 
       let content: unknown[];
       let stop_reason: string;
       if (typeof last.content === 'string') {
-        key = last.content;
+        key = last.content.split('\n\nSelected skill guidance for this user turn')[0];
         const scenario = scenarios[key];
         if (!scenario) throw new Error(`Unknown scenario: ${key}`);
         if (scenario.tool) {
