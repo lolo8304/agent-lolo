@@ -76,7 +76,7 @@ Project guidance cannot grant permissions or bypass guard rails. Protected symli
 
 ## Runtime TypeScript skills
 
-The agent ships eight Markdown skills under `skills/`: repository initialization (`src/` and mirrored `test/` defaults), writing code, build/type checks, sequential command-line testing, running code, testable design, Node.js/TypeScript .gitignore rules and systematic debugging. Use `$typescript-gitignore` to review ignore patterns while preserving required source files, CLI launchers, lockfiles and existing exceptions. Select `$typescript-testable-design` for class separation, dependency injection and deterministic tests without sleeps or intervals; its complete guidance is in its own skill file. The debugging workflow is adapted from Codex's installed `superpowers:systematic-debugging` skill and requires root-cause investigation before fixes; select it explicitly with `$systematic-debugging` or let bug/failure triggers select it automatically. It runs locally without calling Codex. With `SKILLS=1` (default), the agent also discovers `skills/skill-*.md` in your current repository; matching filenames override bundled workflows.
+The agent ships eleven Markdown skills under `skills/`: repository initialization (`src/` and mirrored `test/` defaults), writing code, build/type checks, sequential command-line testing, running code, testable design, Node.js/TypeScript .gitignore rules, systematic debugging, README maintenance, Git workflows and GitHub pull requests. Use `$readme`, `$git-workflow` or `$github-pull-requests` for documentation, staged/unstaged/untracked review, commit messages, branches, pushes and PR/merge workflows. Local Git operations use git; GitHub PR creation/checks/merging use gh through the supported authenticated tools. The skill files explain capability gaps rather than adding new Git or GitHub tools. Use `$typescript-gitignore` to review ignore patterns while preserving required source files, CLI launchers, lockfiles and existing exceptions. Select `$typescript-testable-design` for class separation, dependency injection and deterministic tests without sleeps or intervals; its complete guidance is in its own skill file. The debugging workflow is adapted from Codex's installed `superpowers:systematic-debugging` skill and requires root-cause investigation before fixes; select it explicitly with `$systematic-debugging` or let bug/failure triggers select it automatically. It runs locally without calling Codex. With `SKILLS=1` (default), the agent also discovers `skills/skill-*.md` in your current repository; matching filenames override bundled workflows.
 
 Selection runs before inference at every new manual prompt, including after resuming a session. It matches each file's declared trigger words/phrases or an explicit name such as `$typescript-test` or `skill-typescript-test.md`, without an extra model call. Selected text is added to the outgoing request's latest user message; the retained transcript and session checkpoints stay unchanged. Tool rounds reuse the selection, while the next manual prompt reloads edited files and replaces the selection. Phase workers select using their own brief.
 
@@ -138,7 +138,7 @@ npm test
 
 Ollama endpoint reference: [Anthropic Messages API](https://docs.ollama.com/api/anthropic-messages).
 
-File paths and shell working directories resolve from the directory where the agent starts. `write_file` replaces files and creates parent directories. `read_file` accepts UTF-8 files up to 1 MiB. `bash` uses `/bin/bash`, defaults to a 30-second timeout (maximum 120 seconds), and limits each output stream to 1 MiB. Nonzero exits and timeouts become error tool results with captured output. These tools run with the Node process’s filesystem and shell permissions.
+File paths and shell working directories resolve from the directory where the agent starts. `write_file` replaces files and creates parent directories. `read_file` reads whole UTF-8 files up to 1 MiB or bounded byte/line ranges from larger files. `bash` uses `/bin/bash`, defaults to a 30-second timeout (maximum 120 seconds), and limits each output stream to 1 MiB. Nonzero exits and timeouts become error tool results with captured output. These tools run with the Node process’s filesystem and shell permissions.
 
 Architecture and design are documented in [agent.md](agent.md). Run `npm run test:coverage` to measure all source files and enforce at least 86% global line, branch, and function coverage.
 
@@ -209,6 +209,20 @@ Tools are organized by domain, with matching folders under `test/tools/`:
 
 The factory discovers command modules recursively. `list_files` lists immediate directory entries including hidden files. `edit_file` replaces exact text in an existing UTF-8 file; ambiguous matches require `replaceAll: true`. In simple mode, reads and listing are allowed; writes, edits, and Bash require approval. Strict mode asks for every tool.
 
+### Read specific lines
+
+Prefer line numbers when inspecting code or preparing a `replace_line` call:
+
+```json
+{ "path": "src/pong.ts", "startLine": 345, "endLine": 355 }
+```
+
+The endpoints are 1-based and inclusive. The result contains `path`, requested `startLine`, actual `endLine`, `nextLine`, and `lines` entries such as `{ "line": 351, "text": "  this.updateLoopId = null;" }`. Copy only an entry's `text` into `replace_line.expectedText`, preserving its spaces/tabs; copy its `line` into the edit's line number. Returned text has no CR/LF or initial UTF-8 BOM. LF, CRLF, CR and mixed endings count consistently, blank lines are included, and a trailing newline does not invent an extra line.
+
+With only `startLine`, the page defaults to at most 200 lines. With only `endLine`, it starts at line 1. Explicit ranges may contain at most 1000 lines, and total returned line text is limited to 1 MiB. Continue at `nextLine`; null means EOF. An empty file or range beyond EOF returns an empty `lines` array and null `endLine`/`nextLine`.
+
+Line reads stream from the beginning through the same safely opened descriptor and scan at most 64 MiB per request. They reject invalid UTF-8 encountered while scanning, honor cancellation between chunks, and fail rather than return a truncated oversized line/range. Use a smaller range for large output, or legacy byte `offset`/`length` when the scan limit or a single oversized line prevents a line read. Line and byte arguments cannot be combined. Calls with no range retain the existing `{ path, content }` result; byte-range calls retain `offset`/`nextOffset`. Protected-file and symlink/hard-link approval checks apply to every mode. This is not a locked snapshot against concurrent writers.
+
 ### Replace one line
 
 Use `replace_line` when the edit targets a known line number; use `edit_file` for an exact text fragment or a multiline block, and `write_file` for whole-file replacement. Shell tools such as `sed` can also edit lines, but the dedicated operation provides validated arguments and a stale-text check without shell quoting.
@@ -269,7 +283,7 @@ MAX_RESULT=12000
 
 Ollama's Messages API is stateless: `ollama` mode still resends history and does not automatically summarize it. No unsupported beta compaction/cache options or cloud requests are added. Configure the local model's context window in Ollama separately. For `own`, lower `COMPACT_AT` to suit that window; it is an approximate token threshold and should leave room for the summarization request. Summary calls count against task budgets.
 
-Long tool results include a clipping note. Use `read_file` with byte `offset` and `length` to retrieve smaller ranges; the response includes `nextOffset`. Usage logs show reported prompt/cache/output tokens and zero local API charge, excluding hardware costs.
+Long tool results include a clipping note. Prefer `read_file` with inclusive `startLine`/`endLine` and continue at `nextLine`. Byte `offset`/`length` with `nextOffset` remains available as a separate mode. Usage logs show reported prompt/cache/output tokens and zero local API charge, excluding hardware costs.
 
 Phased agents split substantial work into bounded parts:
 

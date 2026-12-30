@@ -33,6 +33,11 @@ test('built-in TypeScript skills match tasks and explicit names without changing
       ['Add a proper .gitignore for Node.js and TypeScript', 'typescript-gitignore', 'node_modules/'],
       ['Check ignored files', 'typescript-gitignore', 'git check-ignore'],
       ['Use $typescript-gitignore', 'typescript-gitignore', 'bin/'],
+      ['Update README.md with a quick start', 'readme', 'README.md'],
+      ['Commit all tracked and untracked changes with a message', 'git-workflow', 'git diff --cached'],
+      ['Make a branch and push it', 'git-workflow', 'git switch -c'],
+      ['Make a PR and merge it', 'github-pull-requests', 'gh pr merge'],
+      ['Use $github-pull-requests', 'github-pull-requests', '--match-head-commit'],
     ]) {
       const original = request(prompt);
       const before = structuredClone(original);

@@ -49,7 +49,7 @@ Deletion operations and recognized shell deletion commands always require fresh 
 
 Set `MAX_TOOL_ROUNDS=10` in your `.env` to cap tool batches per question. Reaching the limit pauses with conversation and tool results preserved; send a new prompt to continue.
 
-Skills for TypeScript setup, writing, building, sequential CLI testing, running, testable code design, `.gitignore` rules and systematic debugging are selected at each new prompt. Add repository overrides in `skills/skill-*.md`, or name a skill explicitly, such as `$typescript-gitignore` or `$systematic-debugging`. See the [skill format and selection rules](skills.md#runtime-markdown-skills). Set `SKILLS=0` to disable automatic loading.
+Skills for TypeScript workflows, README/`.gitignore` maintenance, systematic debugging and Git/GitHub operations are selected at each new prompt. Add repository overrides in `skills/skill-*.md`, or name a skill explicitly, such as `$readme`, `$git-workflow` or `$github-pull-requests`. See the [skill format and selection rules](skills.md#runtime-markdown-skills). Set `SKILLS=0` to disable automatic loading.
 
 ## Development and documentation
 
@@ -62,7 +62,7 @@ npm run test:coverage
 Unit tests reject real timers and known external-input APIs throughout executed calls, including nested methods. Use injected fixed results or mocked timers; controlled adapter fixtures belong in `*.integration.test.ts` and run with `npm run test:integration`.
 
 - [Detailed README](readme-detailed.md): full configuration, sessions, shortcuts, tools, authentication and security boundaries.
-- [Line replacement](readme-detailed.md#replace-one-line): replace a numbered line with an expected-text check.
+- [Line-based file tools](readme-detailed.md#read-specific-lines): inspect numbered ranges and replace a line with an expected-text check.
 - [Architecture](agent.md), [extension workflows](skills.md), and [contributor instructions](AGENTS.md).
 - [Security review](security_best_practices_report.md).
 - [GitHub repository](https://github.com/lolo8304/agent-lolo).
