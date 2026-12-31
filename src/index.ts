@@ -21,6 +21,7 @@ import { SUMMARY_TOKENS, createContextFeature, parseContextStrategy } from './fe
 import { createConsoleFeature } from './features/console/index.ts';
 import { ToolPolicy } from './features/guard-rails/tool-policy.ts';
 import { createGuardRailsFeature, parseGuardRailsMode, parseGateDecision } from './features/guard-rails/index.ts';
+import { shellRuntime } from './features/isolation/index.ts';
 
 let options: ReturnType<typeof cliOptions>;
 try { options = cliOptions(); }
@@ -40,6 +41,10 @@ if (options.model !== undefined) process.env.MODEL = MODEL;
 if (options['guard-rails'] !== undefined) process.env.GUARD_RAILS = GUARD_RAILS;
 let verbosity = options.verbose ? Math.min(2, options.verbose.length) : Math.min(2, Math.max(0, Math.trunc(Number(process.env.VERBOSE) || 0)));
 const consoleFeature = createConsoleFeature({ verbose: () => verbosity });
+let shellConfiguration: ReturnType<typeof shellRuntime>;
+try { shellConfiguration = shellRuntime(); }
+catch (error) { consoleFeature.error(error instanceof Error ? error.message : String(error)); process.exit(1); }
+consoleFeature.write(`Shell execution: ${shellConfiguration.runtime}${shellConfiguration.image ? ` (image: ${shellConfiguration.image}; experimental container isolation)` : ' (host)'}.`);
 for (const path of configuration.loaded) consoleFeature.write(`Loaded configuration: ${path}`);
 consoleFeature.write(`Create or edit ${configuration.project} for your own project settings if needed.`);
 if (home.created) consoleFeature.write(`Created harness directory: ${home.directory}`);
@@ -112,7 +117,11 @@ const guardRails = createGuardRailsFeature({
     await stopActiveKeyboard();
     try {
       if (call.fileAccess?.length) consoleFeature.warning(`Protected file access requested:\n\n${call.fileAccess.map(access => `${access.path}: ${access.reason}`).join('\n\n')}`);
-      consoleFeature.write(`Tool permission: ${call.name} (${call.id})\n\n\`\`\`json\n${JSON.stringify(call.input, null, 2)}\n\`\`\``);
+      if (call.name === 'bash') {
+        const shell = shellRuntime();
+        consoleFeature.write(`Shell execution: ${shell.runtime}${shell.image ? ` (image: ${shell.image}; experimental container isolation)` : ' (host)'}.`);
+      }
+      consoleFeature.write(`Tool permission: ${call.name} (${call.id})\nCategory: ${call.permission ?? 'unspecified'}\nAgent working directory: ${process.cwd()}\n\n\`\`\`json\n${JSON.stringify(call.input, null, 2)}\n\`\`\``);
       const answer = await terminal.question(call.alwaysConfirm
         ? 'Deletion requires approval: [1] allow once, [3] deny (default): '
         : 'Allow [1] once, [2] always for this exact call this session, [3] deny this exact call this session (default): ', { signal: shutdown.signal });

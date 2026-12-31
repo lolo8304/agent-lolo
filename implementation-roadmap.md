@@ -1,6 +1,6 @@
 # Implementation roadmap: harness and guardrails
 
-Status: proposal, not an implementation.  
+Status: implementation started; most items remain open.  
 Review baseline: [commit 6dfabbc](https://github.com/lolo8304/agent-lolo/tree/6dfabbca9a65da11cf7baa5f729ee7bfa7fb0f47). The repository has changed since this review; reassess each item against current code and tests before implementation.
 
 ## Objective
@@ -137,3 +137,36 @@ Use evaluation data to define per-model context, tool-use and recovery profiles.
 | 5 — Optimization | Model profiles, context tuning, bounded parallel reads and phase improvements | Improve performance using measured results. |
 
 Start with the **evaluation suite and uncertain-outcome handling** to provide a safety net for later work. Before every increment, inspect the current implementation and relevant tests; add focused regression coverage for demonstrated failures. Follow the repository's existing `AGENTS.md` for approval modes, session behavior, tool contracts, local-model execution, verification and documentation.
+
+## Implementation progress
+
+- Added `npm run test:eval` with deterministic synthetic fixtures covering approval scoping and a write followed by a lost result. This is a starting point, not the complete evaluation suite or a model-quality baseline.
+- Errors from write, delete and execute tools now warn that the operation may already have run and request state inspection before retrying. The warning is conservative, including errors during argument validation, and is advisory: it does not technically prevent a later repeated tool call.
+- Existing session recovery inserts unknown-outcome results for interrupted, unrecorded tool calls; it does not replay them. The original first-response persistence limitation still applies.
+- Extended the repository's existing strict `tsconfig.json` to cover scripts and evaluation fixtures alongside source and tests, while retaining its target and erasable-syntax checks. The configuration and additional existing tests were absent only from the initial workspace snapshot.
+- Approval decisions now also bind the declared tool permission. A read approval cannot be reused after the same tool changes to write, delete or execute; prompts show the permission category and agent working directory.
+- Added an opt-in experimental `bash` container backend for Docker and Podman. Unit tests and a fake-runtime integration test cover command construction and dispatch. The user reported the standalone probe passed on Fedora Podman; the integrated harness and cleanup have not been tested there.
+
+## Current implementation overlap review
+
+The review below reflects the workspace implementation, including work done since the original roadmap baseline. **Partial** does not mean the roadmap's acceptance criteria are met.
+
+| Roadmap item | Existing implementation | Remaining work |
+|---|---|---|
+| 1. Isolation | `bash` can opt into an experimental Docker/Podman container; other tools still run on the host. | Validate containment, network denial, cleanup and platform behavior on real runtimes; address documented bypasses and operational limitations. |
+| 2. Approvals | Exact arguments, process directory, protected paths and tool permission are bound to session grants; deletions always need fresh confirmation. | Display full identity, access and timeout details; add revocation and stronger binding to targets and execution context. |
+| 3. Uncertain effects | Checkpoints and recovery mark missing results unknown; failed mutations warn before retry. | Durable operation states and reliable retry control; first turn remains memory-only. |
+| 4. Evaluation | Two deterministic synthetic evaluation fixtures, plus existing unit/integration tests. | Broaden task/policy fixtures, CI integration, model evaluations and metrics. |
+| 5. Secret protection | Protected path approvals, private credential/session storage and terminal filtering exist. | Output and persistence redaction, retention controls and credential-store investigation. |
+| 6. Injection resilience | Guidance explicitly cannot override approval policy; tool authorization remains independent. | Adversarial instruction fixtures and broader trust-boundary evaluation. |
+| 7–8. Completion and verification | Worker and progress guidance ask for evidence and prohibit invented success; bootstrap benchmark independently checks results. | General structured evidence and risk-based verification across tasks. |
+| 9. Context selection | Context compaction, bounded results with truncation markers, and paged line reads already exist. | Task ledger, provenance, targeted retrieval and long-session evaluations. |
+| 10. Loop detection | Existing progress feature gives repeated-failure advice; it does not stop a loop. | Detect equivalent retries and provide a controlled stop. |
+| 11. Resource limits | Model step/token and tool-round budgets, shell timeouts, output and file-read limits exist. | Broader configurable elapsed time and per-tool/invocation limits. |
+| 12. Trace | Bootstrap benchmark records per-run requests and usage; session checkpoints retain conversation. | Privacy-preserving general execution-state trace. |
+| 13. Model profiles | Model selection and context configuration exist. | Profiles grounded in reproducible model evaluations. |
+| 14. Phase workers | Isolated conversation, shared budgets/approval policy and bounded notes exist. | Narrower tool scopes and structured evidence. |
+| 15. Preview/recovery | Session checkpoints and Git inspection tools exist. | User-facing change previews and user-controlled recovery checkpoints. |
+| 16. Benchmarks | A local bootstrap benchmark exists with independent checks. | Broader comparisons of latency, tokens, context and task outcomes. |
+| 17. Parallel reads | Tool batches currently run sequentially. | Evaluate bounded parallel reads without changing authorization or mutation ordering. |
+| 18. Tool contracts | Zod schemas and permission metadata exist; unclassified tools default to execute. | Explicit capabilities, consistent limits and stronger mandatory contracts. |

@@ -27,6 +27,18 @@ test('reports non-Error thrown values', async () => {
   run: () => { throw 'failed'; },
 });
   const result = await runTool({ id: 'x', name: 'example', input: {} }, [tool]);
-  assert.equal(result.content, 'failed');
+  assert.match(String(result.content), /^failed.*may already have executed/);
   assert.equal(result.is_error, true);
+});
+
+test('preserves JSON error results while reporting uncertain side effects', async () => {
+  const tool = defineTool({ name: 'example', description: 'fixture', schema: z.object({}), permission: 'write',
+    run: () => { throw new Error(JSON.stringify({ exitCode: 7, stderr: 'synthetic', harnessExecutionWarning: 'existing' })); } });
+  const result = await runTool({ id: 'x', name: 'example', input: {} }, [tool]);
+  assert.equal(result.is_error, true);
+  const content = JSON.parse(String(result.content));
+  assert.equal(content.exitCode, 7);
+  assert.equal(content.stderr, 'synthetic');
+  assert.equal(content.harnessExecutionWarning, 'existing');
+  assert.match(content.harnessExecutionWarning2, /may already have executed/);
 });

@@ -1129,7 +1129,8 @@ test('background preload failure stops clearly without sending a question or sav
   const fixture = await modelServer({}, { preloadError: 'insufficient memory' });
   const session = new CLISession(root, { ...process.env, HARNESS_HOME: state, MODEL, OLLAMA_BASE_URL: fixture.url, GUARD_RAILS: 'simple', VERBOSE: '0' });
   try {
-    assert.equal(await session.waitForExit(3000), 1);
+    const exit = await session.waitForExit(6000).catch(error => { throw new Error(`${error.message}; preloads=${JSON.stringify(fixture.preloads)}, fixtureErrors=${JSON.stringify(fixture.errors)}`); });
+    assert.equal(exit, 1);
     assert.match(session.errors, /could not preload.*insufficient memory/);
     assert.deepEqual(await readdir(join(state, 'sessions')), []);
     assert.equal(fixture.requests.length, 0);

@@ -138,7 +138,7 @@ npm test
 
 Ollama endpoint reference: [Anthropic Messages API](https://docs.ollama.com/api/anthropic-messages).
 
-File paths and shell working directories resolve from the directory where the agent starts. `write_file` replaces files and creates parent directories. `read_file` reads whole UTF-8 files up to 1 MiB or bounded byte/line ranges from larger files. `bash` uses `/bin/bash`, defaults to a 30-second timeout (maximum 120 seconds), and limits each output stream to 1 MiB. Nonzero exits and timeouts become error tool results with captured output. These tools run with the Node process’s filesystem and shell permissions.
+File paths and shell working directories resolve from the directory where the agent starts. `write_file` replaces files and creates parent directories. `read_file` reads whole UTF-8 files up to 1 MiB or bounded byte/line ranges from larger files. `bash` uses `/bin/bash`, defaults to a 30-second timeout (maximum 120 seconds), and limits each output stream to 1 MiB. Nonzero exits and timeouts become error tool results. By default these tools run with the Node process’s filesystem and shell permissions. An experimental Docker/Podman backend applies only to `bash`; see [experimental shell containers](README.md#experimental-shell-containers) for configuration and important limitations.
 
 Architecture and design are documented in [agent.md](agent.md). Run `npm run test:coverage` to measure all source files and enforce at least 86% global line, branch, and function coverage.
 

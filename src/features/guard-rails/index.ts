@@ -31,9 +31,10 @@ function canonical(value: unknown): unknown {
   return value;
 }
 
-export function permissionHash(call: ToolCall): string {
+export function permissionHash(call: ToolCall, permission?: ToolCommand['permission']): string {
   return createHash('sha256').update(JSON.stringify(canonical({
-    name: call.name, input: call.input, cwd: process.cwd(), fileAccess: call.fileAccess ?? [],
+    name: call.name, input: call.input, cwd: process.cwd(), fileAccess: call.fileAccess ?? [], permission: permission ?? 'unspecified',
+    shell: call.name === 'bash' ? { runtime: process.env.SHELL_RUNTIME ?? 'host', image: process.env.SHELL_CONTAINER_IMAGE ?? '' } : undefined,
   }))).digest('hex');
 }
 
@@ -48,14 +49,15 @@ interface GateOptions {
 }
 
 export async function gate(call: ToolCall, command: ToolCommand | undefined, options: GateOptions): Promise<boolean> {
+  const promptCall: ToolCall = { ...call, permission: command?.permission ?? 'unspecified' };
   if (options.requireEveryTime) {
     try {
-      const answer = await options.confirm({ ...call, alwaysConfirm: true });
+      const answer = await options.confirm({ ...promptCall, alwaysConfirm: true });
       return answer === true || answer === 'once';
     } catch { return false; }
   }
   if (options.mode === 'off') return true;
-  const hash = permissionHash(call);
+  const hash = permissionHash(call, command?.permission);
   const remembered = options.decisions?.get(hash);
   if (remembered) return remembered === 'always';
   if (options.mode === 'simple' && !options.requireApproval) {
@@ -64,7 +66,7 @@ export async function gate(call: ToolCall, command: ToolCommand | undefined, opt
       : !ASK_FIRST.has(call.name) && command?.permission === 'read') return true;
   }
   try {
-    const decision = await options.confirm(call);
+    const decision = await options.confirm(promptCall);
     if (decision === 'always' || decision === 'deny' || decision === false) {
       const saved = decision === 'always' ? 'always' : 'deny';
       await options.remember?.(hash, saved);

@@ -8,7 +8,7 @@ export type ModelRequest = Anthropic.MessageCreateParamsNonStreaming & {
 };
 export type ModelCall = (request: ModelRequest) => Promise<Anthropic.Message>;
 
-export type ToolCall = Pick<Anthropic.ToolUseBlock, 'id' | 'name' | 'input'> & { alwaysConfirm?: boolean; fileAccess?: readonly FileAccessRequest[] };
+export type ToolCall = Pick<Anthropic.ToolUseBlock, 'id' | 'name' | 'input'> & { alwaysConfirm?: boolean; fileAccess?: readonly FileAccessRequest[]; permission?: NonNullable<ToolCommand['permission']> | 'unspecified' };
 
 export interface ContextAddition {
   kind: 'guidance' | 'skill';

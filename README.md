@@ -45,13 +45,51 @@ Use `-v` or `-vv` for yellow notices when skills or `agent.md` are added or upda
 
 `GUARD_RAILS=simple` is the default: ordinary read tools are allowed; writes and shell commands require approval. Protected reads require informed approval. `strict` asks for every tool unless explicitly approved for the session. `off` bypasses normal approvals and protected-file restrictions.
 
+Approval prompts show the tool's declared permission category, the agent working directory, and the tool arguments. Reusable decisions are scoped to the exact arguments, working directory, protected-path details, and permission category for this process session.
+
 Deletion operations and recognized shell deletion commands always require fresh confirmation, including in off mode. These controls are application checks, not an OS sandbox. Tools run with your account's permissions, and saved sessions can contain sensitive output.
+
+### Experimental shell containers
+
+By default `SHELL_RUNTIME=host` executes the `bash` tool on the host. To opt in to Docker or Podman, set both variables in the project `.harness/.env` (or the shell environment):
+
+```dotenv
+SHELL_RUNTIME=docker
+SHELL_CONTAINER_IMAGE=node:26-bookworm
+```
+
+Use `SHELL_RUNTIME=podman` for Podman. The runtime must be installed and the specified, trusted image must already be available locally and include `/bin/bash`; the agent never pulls it. Invalid configuration fails, and a missing runtime or image fails the command without falling back to the host. The current runtime is shown at startup and for each shell approval. Changing the runtime or image invalidates a reusable shell approval.
+
+The experimental backend asks the runtime for a read-only container filesystem, no network interface, dropped capabilities, no new privileges, a process limit and a bounded temporary `/tmp`. It mounts the agent's current project directory read/write at `/workspace` and requires the requested working directory to resolve inside that project. On Linux it requests the current UID and GID and, for Podman, `--userns=keep-id`; permissions can still differ with rootless runtimes, SELinux or Docker Desktop. Containers are removed on normal exit; after a failed or interrupted runtime call the agent attempts forced cleanup and reports when it cannot confirm cleanup.
+
+To check the configured runtime and an already available image, run from the project directory:
+
+```sh
+npm run verify:container
+```
+
+The command reads the same `.env`, project `.harness/.env`, and harness-home `.env` configuration as the CLI, with explicit environment variables taking precedence. For a one-off check without changing configuration:
+
+```sh
+SHELL_RUNTIME=podman SHELL_CONTAINER_IMAGE=docker.io/library/node:26-bookworm npm run verify:container
+```
+
+The standalone JavaScript script creates disposable synthetic files and checks a project write, nonvisibility of an outside file, and the absence of non-loopback network interfaces. It mirrors the container flags but does not run the installed agent, test every route to the host, or prove a complete security boundary. Replace the image name with the exact trusted local image you have installed. The probe does not require TypeScript; the agent itself still requires Node.js 26 or later. On older Node versions without `process.loadEnvFile`, pass both variables explicitly.
+
+**Limits:** This confines only commands sent through the `bash` tool. File, Git, GitHub, Kubernetes, and other tools still run on the host; Git hooks and other subprocesses are not isolated. Everything in the project mount, including secrets, hard links to outside files, and accessible Unix sockets, remains accessible, and network isolation does not block access through a mounted socket. Docker/Podman daemons, rootless mode, image trust, container escape risks, cleanup races, descendant processes and platform differences affect the boundary. The standalone probe was reported to pass on Fedora with Podman; the integrated harness, cleanup, and macOS/Windows behavior have not been verified on a real runtime here. Validate on the target host before relying on it. These settings do not change approval modes or the mandatory deletion confirmation.
 
 Set `MAX_TOOL_ROUNDS=10` in your `.env` to cap tool batches per question. Reaching the limit pauses with conversation and tool results preserved; send a new prompt to continue.
 
 Skills for TypeScript workflows, README/`.gitignore` maintenance, systematic debugging and Git/GitHub operations are offered in a compact catalog at each new prompt. The model loads relevant workflows with `read_skill`; explicit skill mentions load automatically. Trigger phrases are optional hints. Add repository overrides in `skills/skill-*.md`, or name a skill explicitly, such as `$readme`, `$git-workflow` or `$github-pull-requests`. See the [skill format and selection rules](skills.md#runtime-markdown-skills). Set `SKILLS=0` to disable the skill catalog and loader.
 
 ## Development and documentation
+
+`npm run test:eval` runs the deterministic synthetic authorization and recovery
+fixtures independently of the unit-coverage suite. These fixtures do not query
+an Ollama model or measure model answer quality. A failed write or executable
+tool reports that it may have changed state and asks for inspection before a
+retry; this is advisory and does not automatically prevent a model from
+requesting the operation again.
 
 Use `$typescript-bootstrap` for tested CLI argument/status/path examples, early Git verification and a check/build/test/run checkpoint before expanding the project.
 

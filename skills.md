@@ -64,7 +64,7 @@ The security skill supports JavaScript/TypeScript, but its current reference set
 | Thinking indicator | `src/features/thinking/` | Opt-in --streaming only; start per model call, clear at first streamed token/end, no timer leaks or non-TTY animation |
 | Sessions/picker | `src/features/sessions/` | Defer snapshots until first assistant text; checkpoint each response/result; stable first-question titles; local dates; confirmed cleanup; sanitize labels and restore terminal state |
 | Console/Markdown | `src/features/console/` | Sanitize before parsing and at the final writer; preserve only supported styles |
-| Guard rails | `src/features/guard-rails/` | Use the common approval gate; hash exact calls for process-local always/deny decisions; retain fresh delete approval |
+| Guard rails | `src/features/guard-rails/` | Use the common approval gate; hash exact calls and declared permission category for process-local always/deny decisions; retain fresh delete approval |
 | File access | `src/features/file-access/` | Check lexical, canonical and opened targets; prompt for protected access in guarded modes |
 | Project guidance | `src/features/guidance/` | One hashed session snapshot; update on changed content at new turns; use protected-file checks; keep raw messages clean |
 | Runtime skills | `src/features/skills/`, `skills/` | Select bundled and repository Markdown skills per user turn, use safe reads, project into messages without mutating retained history, fork fresh phase state |
@@ -109,6 +109,8 @@ Use local fixtures for files, links, child processes and kubeconfig. Mock remote
 ## Known boundaries
 
 Approval gates are application controls, not a filesystem/process sandbox. Arbitrary shell programs, Git hooks and configured login plugins execute with the user's privileges. Shell deletion detection is conservative pattern recognition, not proof that an arbitrary program cannot delete files. Off mode deliberately permits protected-file access; explicit sensitive-file approval can also expose secrets to the local model. Tokens are stored privately on disk as requested, not in an encrypted vault. Never weaken these disclosures when documenting new harnesses.
+
+`SHELL_RUNTIME=docker|podman` optionally sends `bash` to the experimental container backend; other tool processes, including Git hooks, still run on the host. Preserve the runtime/image approval binding, deletion checks, no-fallback behavior and documented limitations when changing shell execution. See README.md for required image configuration and unverified platform boundaries.
 
 CLI model/guard overrides must outrank process environment, project config and home defaults without changing files or saving flag values as session settings. Test all guard modes against conflicting environment settings, protected reads and mandatory deletion approval; test model preflight and next-run fallback.
 
