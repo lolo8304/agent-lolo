@@ -71,6 +71,45 @@ test('always approval matches arguments rather than every call to the tool', asy
   assert.equal(prompts, 2);
 });
 
+test('a reusable approval does not survive a change in tool permission', async () => {
+  let prompts = 0;
+  const feature = createGuardRailsFeature({ mode: 'strict', confirm: async () => ++prompts === 1 ? 'always' : 'deny' });
+  const command = (permission: 'read' | 'write') => defineTool({ name: 'example', description: 'fixture', schema: z.object({}), permission, run: () => null });
+  assert.equal(await feature.authorizeTool?.(call, command('read')), true);
+  assert.equal(await feature.authorizeTool?.(call, command('read')), true);
+  assert.equal(await feature.authorizeTool?.(call, command('write')), false);
+  assert.equal(prompts, 2);
+});
+
+test('approval prompts receive the declared permission category', async () => {
+  const seen: string[] = [];
+  const feature = createGuardRailsFeature({ mode: 'strict', confirm: async request => { seen.push(request.permission ?? 'missing'); return 'once'; } });
+  const command = defineTool({ name: 'example', description: 'fixture', schema: z.object({}), permission: 'write', run: () => null });
+  await feature.authorizeTool?.(call, command);
+  await feature.authorizeTool?.(call, undefined);
+  assert.deepEqual(seen, ['write', 'unspecified']);
+});
+
+test('a shell approval does not survive a runtime or image change', async () => {
+  const previousRuntime = process.env.SHELL_RUNTIME;
+  const previousImage = process.env.SHELL_CONTAINER_IMAGE;
+  let prompts = 0;
+  const feature = createGuardRailsFeature({ mode: 'strict', confirm: async () => ++prompts === 1 ? 'always' : 'deny' });
+  const shell = { ...call, name: 'bash', input: { command: 'true' } };
+  try {
+    process.env.SHELL_RUNTIME = 'docker'; process.env.SHELL_CONTAINER_IMAGE = 'fixture:v1';
+    assert.equal(await feature.authorizeTool?.(shell, undefined), true);
+    process.env.SHELL_CONTAINER_IMAGE = 'fixture:v2';
+    assert.equal(await feature.authorizeTool?.(shell, undefined), false);
+    process.env.SHELL_RUNTIME = 'podman';
+    assert.equal(await feature.authorizeTool?.(shell, undefined), false);
+    assert.equal(prompts, 3);
+  } finally {
+    if (previousRuntime === undefined) delete process.env.SHELL_RUNTIME; else process.env.SHELL_RUNTIME = previousRuntime;
+    if (previousImage === undefined) delete process.env.SHELL_CONTAINER_IMAGE; else process.env.SHELL_CONTAINER_IMAGE = previousImage;
+  }
+});
+
 test('protected approval is limited to the informed path and command', async () => {
   let prompts = 0;
   const feature = createGuardRailsFeature({ mode: 'strict', confirm: async () => ++prompts === 1 ? 'always' : 'deny' });
