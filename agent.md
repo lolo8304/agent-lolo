@@ -103,7 +103,7 @@ The console feature lives in `src/features/console/`. `markdown.ts` uses `marked
 
 The CLI plugs this feature into the harness and uses its `write` and `error` methods for status and errors. Image loading and clickable terminal hyperlinks are disabled explicitly. Rendering performs no network requests and never fetches linked content. Development may install dependencies from npm; runtime rendering uses installed packages only. Shell tool permissions are unchanged.
 
-The feature contract also provides `onToolStart(call)` and `onToolEnd(call, result)` hooks, awaited around each actual tool dispatch, including errors returned by `runTool`. The CLI parses numeric `VERBOSE`: level 0 hides tool logs, level 1 shows yellow tool names, IDs, and inputs, and level 2 additionally shows blue results and errors using Chalk. Budget-rejected calls are not executed and do not emit execution hooks. `.env` is ignored by Git; `.env.example` documents the setting.
+The feature contract also provides `onToolStart(call)` and `onToolEnd(call, result)` hooks, awaited around each actual tool dispatch, including errors returned by `runTool`. The CLI parses numeric `VERBOSE`: every tool definition requests a short `task_description` argument, displayed as a dim plain-text task line before execution at every verbosity (including 0). Dispatch strips this console metadata before validating tool arguments. Older calls without a description remain executable. Level 0 hides detailed tool logs, level 1 shows yellow tool names, IDs, and inputs, and level 2 additionally shows blue results and errors using Chalk. Budget-rejected calls are not executed and do not emit execution hooks. `.env` is ignored by Git; `.env.example` documents the setting.
 
 ## Guard rails
 

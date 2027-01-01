@@ -30,3 +30,14 @@ test('reports non-Error thrown values', async () => {
   assert.equal(result.content, 'failed');
   assert.equal(result.is_error, true);
 });
+
+
+test('console task metadata is removed before strict tool validation', async () => {
+  const tool = defineTool({
+    name: 'strict', description: 'Strict tool', schema: z.strictObject({ value: z.number() }),
+    run: input => input,
+  });
+  const result = await runTool({ id: 'task', name: 'strict', input: { value: 3, task_description: 'Checking a value' } }, [tool]);
+  assert.equal(result.is_error, undefined);
+  assert.equal(result.content, '{"value":3}');
+});

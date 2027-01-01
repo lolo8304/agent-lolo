@@ -40,7 +40,22 @@ export class ToolFactory {
   }
 
   get definitions(): Anthropic.Tool[] {
-    return this.commands.map(command => command.definition);
+    return this.commands.map(command => ({
+      ...command.definition,
+      input_schema: {
+        ...command.definition.input_schema,
+        properties: {
+          ...(command.definition.input_schema.properties as Record<string, unknown> | undefined),
+          task_description: {
+            type: 'string',
+            minLength: 1,
+            maxLength: 120,
+            description: 'Write a short, plain-language description of this specific task for the console while it executes, such as "Checking TypeScript types". Use a few words, one line, and no Markdown.',
+          },
+        },
+        required: [...new Set([...(command.definition.input_schema.required ?? []), 'task_description'])],
+      },
+    }));
   }
 
   find(name: string): ToolCommand | undefined {

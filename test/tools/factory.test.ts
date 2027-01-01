@@ -41,3 +41,15 @@ test('exposes Anthropic definitions separately from executable commands', async 
   const schema = definition.input_schema as { properties: { path: { description: string } } };
   assert.match(schema.properties.path.description, /src\/index.ts/);
 });
+
+
+test('all model tool definitions request a short task description', async () => {
+  const factory = await ToolFactory.discover();
+  for (const definition of factory.definitions) {
+    assert.ok(definition.input_schema.required?.includes('task_description'));
+    const properties = definition.input_schema.properties as Record<string, { type: string; maxLength: number }>;
+    assert.equal(properties.task_description.type, 'string');
+    assert.equal(properties.task_description.maxLength, 120);
+    assert.equal('task_description' in (factory.find(definition.name)!.definition.input_schema.properties as object), false);
+  }
+});

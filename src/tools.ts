@@ -14,7 +14,13 @@ export async function runTool(
     const factory = tools instanceof ToolFactory ? tools : new ToolFactory(tools);
     const tool = factory.find(call.name);
     if (!tool) throw new Error(`Unknown tool: ${call.name}`);
-    const output = await tool.run(call.input, context);
+    // Console metadata belongs to the call, not the executable tool arguments.
+    let input = call.input;
+    if (input && typeof input === 'object' && !Array.isArray(input)) {
+      const { task_description: _description, ...argumentsOnly } = input as Record<string, unknown>;
+      input = argumentsOnly;
+    }
+    const output = await tool.run(input, context);
     return {
       type: 'tool_result',
       tool_use_id: call.id,

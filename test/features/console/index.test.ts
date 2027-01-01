@@ -181,3 +181,16 @@ test('compaction reset notices are visible without verbosity and inherit phase i
   await createConsoleFeature({ color: false, write: text => plain.push(text) }).onContextCompacted?.(counters);
   assert.deepEqual(plain, ['context> compressed; counters reset: ~1234 tokens, 0 steps, 0 tool rounds.\n']);
 });
+
+
+test('task descriptions appear at every verbosity before detailed logs and stay plain and bounded', async () => {
+  for (const verbose of [0, 1, 2]) {
+    const output: string[] = [];
+    const feature = createConsoleFeature({ verbose, color: false, write: text => output.push(text) });
+    await feature.onToolStart?.({ name: 'bash', id: 'task', input: { task_description: 'Checking **types**\nnow\u001b]52;c;SECRET\u0007' } });
+    assert.equal(output[0], 'tool> Checking **types** now\n');
+    assert.equal(output.length, verbose === 0 ? 1 : 2);
+    await feature.fork!('worker').onToolStart?.({ name: 'bash', id: 'child', input: { task_description: 'x'.repeat(200) } });
+    assert.ok(output.some(line => line === `  │ tool> ${'x'.repeat(120)}\n`));
+  }
+});

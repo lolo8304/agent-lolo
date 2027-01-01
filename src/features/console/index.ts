@@ -61,6 +61,11 @@ export function createConsoleFeature(options: {
       }
     },
     onToolStart(call) {
+      const input = call.input;
+      if (input && typeof input === 'object' && 'task_description' in input && typeof input.task_description === 'string') {
+        const description = sanitizeTerminalText(input.task_description).replace(/[\r\n\t\u2028\u2029]/g, ' ').trim().slice(0, 120);
+        if (description) write(`${style.dim(`tool> ${description}`)}\n`);
+      }
       if (verbosity() >= 1) {
         write(`\n${style.yellow(`tool> ${sanitizeTerminalText(call.name)} (${sanitizeTerminalText(call.id)}) input: ${JSON.stringify(call.input)}`)}\n`);
       }
