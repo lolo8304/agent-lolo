@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, mkdir, readFile, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
 import { benchmarkTask, command, benchmarkScriptProblem, benchmarkGitMutation } from '../../scripts/benchmark-bootstrap.ts';
 
 const previousHarnessHome = process.env.HARNESS_HOME;
@@ -31,7 +32,7 @@ test('bootstrap starter recipe checks and emits source/tests consistently and bl
   const tests = await command(root, process.execPath, ['--test', '.test-dist/test/**/*.test.js']);
   assert.equal(tests.code, 0, JSON.stringify(tests)); assert.match(tests.stdout, /tests 1/);
   const run = await command(root, process.execPath, ['dist/index.js']);
-  assert.equal(run.code, 0); assert.equal(run.stdout, '4\n');
+  assert.equal(run.code, 0); assert.equal(stripVTControlCharacters(run.stdout), '4\n');
   await writeFile(join(root, 'src/new-broken.ts'), 'export const value: number = "wrong";\n');
   const failed = await command(root, process.execPath, [compiler, '-p', 'tsconfig.json']);
   assert.notEqual(failed.code, 0);
