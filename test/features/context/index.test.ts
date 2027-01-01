@@ -129,3 +129,34 @@ test('forced compaction reuses the active summary across tool rounds and increme
   assert.deepEqual(reused.messages.slice(-4), original.messages.slice(-4));
   assert.deepEqual(original.messages.slice(0, before.messages.length), before.messages);
 });
+
+test('request window compacts a long single turn before inference and preserves the exact task and latest tool pair', async () => {
+  const feature = createContextFeature({ compactAt: 90000, maxInputTokens: 1500, summaryTokens: 100 });
+  const original: ModelRequest = { model: 'test', max_tokens: 100, system: 'policy', messages: [
+    { role: 'user', content: 'Fix APRICOT. Do not change the public API.' },
+    { role: 'assistant', content: [{ type: 'tool_use', id: 'old', name: 'read_file', input: {} }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'old', content: 'x'.repeat(16000) }] },
+    { role: 'assistant', content: [{ type: 'tool_use', id: 'latest', name: 'read_file', input: {} }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'latest', content: 'latest diagnostic' }] },
+  ] };
+  const before = structuredClone(original);
+  let calls = 0;
+  const active = await feature.beforeModelRequest!(original, async input => {
+    calls++;
+    assert.ok(estimateTokens(input) <= 1500, 'summary requests must also fit');
+    return response('APRICOT requires repair; no changes have been verified.');
+  });
+  assert.ok(calls > 1, 'oversized history must be summarized in bounded chunks');
+  assert.ok(estimateTokens(active) <= 1500);
+  assert.ok(active.messages.some(message => message.content === original.messages[0].content));
+  assert.deepEqual(active.messages.slice(-2), original.messages.slice(-2));
+  assert.deepEqual(original, before);
+  await feature.beforeModelRequest!(original, async () => assert.fail('Reuse cached summary'));
+});
+
+test('a task that cannot fit pauses without summarizing away the user requirements', async () => {
+  const feature = createContextFeature({ maxInputTokens: 500 });
+  const original: ModelRequest = { model: 'test', max_tokens: 100, messages: [{ role: 'user', content: 'requirement '.repeat(1000) }] };
+  await assert.rejects(async () => feature.beforeModelRequest!(original, async () => assert.fail('Cannot summarize the only task')), /Agent paused/);
+  assert.equal(feature.contextCompactionVersion!(), 0);
+});

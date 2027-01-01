@@ -2,7 +2,7 @@
 
 ## Purpose and runtime
 
-This repository is a local-model agent harness: TypeScript, native Node.js 26 type stripping, ES modules, Anthropic SDK, and local Ollama. Keep TypeScript compatible with `erasableSyntaxOnly`. Use `MODEL` for model selection. Read `agent.md` for architecture and `skills.md` for extension workflows.
+This repository is a local-model agent harness: TypeScript, native Node.js 26 type stripping, ES modules, Anthropic SDK, and local Ollama. Keep TypeScript compatible with `erasableSyntaxOnly`. Use `MODEL` for model selection. Read [agent.md](../agent.md) for architecture and [skills.md](skills.md) for extension workflows.
 
 ## Working practices
 
@@ -48,7 +48,7 @@ When adding a harness or front end, reuse the existing Agent/Harness contracts u
 
 Run `npm run check` and appropriate focused tests while developing. Finish code changes with `npm run test:coverage`; it includes all source files and enforces 86% minimum lines, branches and functions. Test auth with fake plugins/providers and synthetic credentials. Never mutate real GitHub repositories or Kubernetes clusters for routine tests.
 
-Update `.env.example`, README.md, agent.md and skills.md when configuration or extension contracts change. Keep the acknowledgement of Tejas Kumar's harness article in README.md. For security work, apply an installed security skill if available, document user-requested overrides, and record findings, fixes and residual risks in `security_best_practices_report.md` without secrets.
+Update `.env.example`, README.md, agent.md and docs/skills.md when configuration or extension contracts change. Keep the acknowledgement of Tejas Kumar's harness article in README.md. For security work, apply an installed security skill if available, document user-requested overrides, and record findings, fixes and residual risks in `docs/security_best_practices_report.md` without secrets.
 
 ## Global state and session changes
 

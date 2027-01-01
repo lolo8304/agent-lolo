@@ -40,3 +40,15 @@ export async function verifyOllama(baseURL: string, model: string, fetcher: type
     throw new Error(`Local Ollama model "${model}" is not installed. Install it with ollama pull before starting the agent.`);
   }
 }
+
+/** Check the loaded allocation, not the model's advertised maximum context. */
+export async function verifyRuntimeContext(baseURL: string, model: string, expected: number, fetcher: typeof fetch = fetch, signal?: AbortSignal): Promise<void> {
+  const response = await fetcher(new URL('/api/ps', localOllamaURL(baseURL)), {
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(5000)]) : AbortSignal.timeout(5000), redirect: 'error',
+  });
+  if (!response.ok) throw new Error('Cannot verify Ollama runtime context allocation through /api/ps. No inference was sent.');
+  const data = await response.json() as { models?: { name?: string; model?: string; context_length?: number }[] };
+  const active = data.models?.find(entry => typeof (entry.name ?? entry.model) === 'string' && normalizeModelName(entry.name ?? entry.model!) === normalizeModelName(model));
+  const actual = active?.context_length;
+  if (!Number.isSafeInteger(actual) || actual! < expected) throw new Error(`Ollama runtime context is ${Number.isSafeInteger(actual) ? actual : 'unverified'}; CONTEXT_WINDOW requests ${expected}. Configure Ollama's context allocation, reload the model, and check ollama ps, or lower CONTEXT_WINDOW/MAX_OUTPUT_TOKENS. No inference was sent.`);
+}

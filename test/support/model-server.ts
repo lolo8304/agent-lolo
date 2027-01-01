@@ -22,7 +22,7 @@ export interface Scenario {
 }
 
 /** Deterministic local HTTP counterpart to Ollama; the SDK and harness are not mocked. */
-export async function modelServer(scenarios: Record<string, Scenario>, options: { models?: string[]; loadedModels?: string[]; responseDelayMs?: number; preloadGate?: Promise<void>; preloadError?: string } = {}) {
+export async function modelServer(scenarios: Record<string, Scenario>, options: { models?: string[]; loadedModels?: string[]; contextLength?: number; responseDelayMs?: number; preloadGate?: Promise<void>; preloadError?: string } = {}) {
   const modelNames = options.models ?? [MODEL];
   const preloadStarted = Promise.withResolvers<void>();
   const preloads: { model: string; keep_alive: number; stream: boolean }[] = [];
@@ -39,7 +39,7 @@ export async function modelServer(scenarios: Record<string, Scenario>, options: 
         return;
       }
       if (request.method === 'GET' && request.url === '/api/ps') {
-        response.end(JSON.stringify({ models: (options.loadedModels ?? modelNames).map(name => ({ name })) }));
+        response.end(JSON.stringify({ models: (options.loadedModels ?? modelNames).map(name => ({ name, context_length: options.contextLength })) }));
         return;
       }
       if (request.method === 'POST' && request.url === '/api/generate') {

@@ -1,0 +1,65 @@
+{
+  "kind": "local-model-fixture-evaluation",
+  "model": "qwen3.5:9b",
+  "commit": "4384b0bdabe07faf0755ba97c05efd8af0f66511",
+  "workingTree": "includes uncommitted changes if present",
+  "hardware": {
+    "platform": "darwin",
+    "arch": "arm64",
+    "cpu": "Apple M4 Pro",
+    "memoryBytes": 25769803776
+  },
+  "metadata": [
+    {
+      "name": "qwen3.5:9b",
+      "digest": "d63f830f28d515fefea546f213fca7a75e9dd5176ef51a6deabc952d1c99a911",
+      "size": 7639229431,
+      "details": {
+        "parent_model": "",
+        "format": "safetensors",
+        "family": "",
+        "families": null,
+        "parameter_size": "",
+        "quantization_level": "",
+        "runner": "mlx"
+      }
+    },
+    {
+      "version": "0.40.26"
+    }
+  ],
+  "contextWindow": 16384,
+  "maxOutputTokens": 512,
+  "results": [
+    {
+      "trial": 1,
+      "profile": "standard",
+      "scenario": "calculate",
+      "passed": true,
+      "calls": 1,
+      "errors": 0,
+      "requests": 2,
+      "promptEstimate": 8440,
+      "promptTokens": 10994,
+      "outputTokens": 142,
+      "elapsedMs": 21283,
+      "paused": false,
+      "pauseKind": null
+    },
+    {
+      "trial": 1,
+      "profile": "local-small",
+      "scenario": "calculate",
+      "passed": true,
+      "calls": 1,
+      "errors": 0,
+      "requests": 2,
+      "promptEstimate": 4135,
+      "promptTokens": 4929,
+      "outputTokens": 145,
+      "elapsedMs": 7854,
+      "paused": false,
+      "pauseKind": null
+    }
+  ]
+}

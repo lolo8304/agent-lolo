@@ -1,6 +1,6 @@
 # Implementation roadmap: harness and guardrails
 
-Status: proposal, not an implementation.  
+Status: broader proposal with a small-model optimization increment implemented; see [implementation and boundaries](local-small-model-optimization.md) and [evaluation](optimization-evaluation.md). The remaining roadmap items are proposals.
 Review baseline: [commit 6dfabbc](https://github.com/lolo8304/agent-lolo/tree/6dfabbca9a65da11cf7baa5f729ee7bfa7fb0f47). The repository has changed since this review; reassess each item against current code and tests before implementation.
 
 ## Objective
@@ -136,4 +136,4 @@ Use evaluation data to define per-model context, tool-use and recovery profiles.
 | 4 — Quality | Task ledger, evidence-based completion and risk-aware verification | Improve answers and completion reports. |
 | 5 — Optimization | Model profiles, context tuning, bounded parallel reads and phase improvements | Improve performance using measured results. |
 
-Start with the **evaluation suite and uncertain-outcome handling** to provide a safety net for later work. Before every increment, inspect the current implementation and relevant tests; add focused regression coverage for demonstrated failures. Follow the repository's existing `AGENTS.md` for approval modes, session behavior, tool contracts, local-model execution, verification and documentation.
+Start with the **evaluation suite and uncertain-outcome handling** to provide a safety net for later work. Before every increment, inspect the current implementation and relevant tests; add focused regression coverage for demonstrated failures. Follow the repository's existing `docs/AGENTS.md` for approval modes, session behavior, tool contracts, local-model execution, verification and documentation.

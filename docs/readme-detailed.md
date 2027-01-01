@@ -140,7 +140,7 @@ Ollama endpoint reference: [Anthropic Messages API](https://docs.ollama.com/api/
 
 File paths and shell working directories resolve from the directory where the agent starts. `write_file` replaces files and creates parent directories. `read_file` reads whole UTF-8 files up to 1 MiB or bounded byte/line ranges from larger files. `bash` uses `/bin/bash`, defaults to a 30-second timeout (maximum 120 seconds), and limits each output stream to 1 MiB. Nonzero exits and timeouts become error tool results with captured output. These tools run with the Node process’s filesystem and shell permissions.
 
-Architecture and design are documented in [agent.md](agent.md). Run `npm run test:coverage` to measure all source files and enforce at least 86% global line, branch, and function coverage.
+Architecture and design are documented in [agent.md](../agent.md). Run `npm run test:coverage` to measure all source files and enforce at least 86% global line, branch, and function coverage.
 
 Console output renders Markdown using `marked` and `marked-terminal`, with Chalk labels. The feature lives under `src/features/console/` and plugs into the harness via `features: [createConsoleFeature()]`. Add other features by implementing `HarnessFeature` from `src/features/feature.ts`. Tests mirror the feature folders under `test/features/`. Rendering uses installed packages only and does not fetch remote links or images. Set `NO_COLOR=1` to disable ANSI color output.
 
@@ -341,4 +341,4 @@ Untrusted terminal controls are removed before Markdown parsing and at every con
 
 ## Contributor and security documentation
 
-Read [AGENTS.md](AGENTS.md) for future coding instructions, [skills.md](skills.md) for feature/tool/new-harness workflows, [agent.md](agent.md) for design, and [security_best_practices_report.md](security_best_practices_report.md) for the security review, remediations and remaining boundaries. Programmatic agents install a fail-closed approval feature when the caller does not provide an authorization feature; provide an explicit confirmation implementation for guarded writes.
+Read [AGENTS.md](AGENTS.md) for future coding instructions, [skills.md](skills.md) for feature/tool/new-harness workflows, [agent.md](../agent.md) for design, and [security_best_practices_report.md](security_best_practices_report.md) for the security review, remediations and remaining boundaries. Programmatic agents install a fail-closed approval feature when the caller does not provide an authorization feature; provide an explicit confirmation implementation for guarded writes.

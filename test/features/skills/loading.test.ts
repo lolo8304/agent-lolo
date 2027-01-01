@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -6,6 +6,22 @@ import { join } from 'node:path';
 import type Anthropic from '@anthropic-ai/sdk';
 import { AgentHarness } from '../../../src/harness.ts';
 import { createSkillsFeature } from '../../../src/features/skills/index.ts';
+import type { ModelRequest } from '../../../src/features/feature.ts';
+
+const previousHome = process.env.HARNESS_HOME;
+let home: string;
+before(async () => { home = await mkdtemp(join(tmpdir(), 'harness-skill-loading-home-')); process.env.HARNESS_HOME = home; });
+after(async () => {
+  if (previousHome === undefined) delete process.env.HARNESS_HOME; else process.env.HARNESS_HOME = previousHome;
+  await rm(home, { recursive: true, force: true });
+});
+
+function catalogEntry(request: ModelRequest, name: string) {
+  const text = request.messages.flatMap(message => typeof message.content === 'string' ? [message.content]
+    : message.content.flatMap(block => block.type === 'text' ? [block.text] : [])).join('\n');
+  const line = text.split('\n').find(line => line.startsWith('[{"name":'))!;
+  return (JSON.parse(line) as { name: string; loaded?: boolean }[]).find(entry => entry.name === name);
+}
 
 const response = (content: unknown[], stop_reason = 'end_turn') => ({ content, stop_reason } as Anthropic.Message);
 
@@ -62,4 +78,27 @@ test('skill loading honors authorization and phase forks have isolated runtime t
   assert.notEqual(worker.tools![0], feature.tools![0]);
   await assert.rejects(worker.tools![0].run({ name: 'typescript-test' }), /Unknown skill/);
   assert.throws(() => new AgentHarness({ model: 'test', tools: feature.tools!, features: [feature], createMessage: async () => response([]) }), /Duplicate tool/);
+});
+
+test('catalog marks a loaded workflow active on subsequent requests and resets it on the next manual turn', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'harness-skill-state-'));
+  await mkdir(join(root, 'skills'));
+  await writeFile(join(root, 'skills', 'skill-probe.md'), '---\ndescription: Fixture workflow\n---\nWORKFLOW_BODY');
+  const feature = createSkillsFeature({ directory: root });
+  let requests = 0;
+  const harness = new AgentHarness({ model: 'test', tools: [], features: [feature], createMessage: async request => {
+    requests++;
+    if (requests === 1) {
+      assert.equal(catalogEntry(request, 'probe')?.loaded, false);
+      return response([{ type: 'tool_use', id: 'load', name: 'read_skill', input: { name: 'probe' } }], 'tool_use');
+    }
+    assert.equal(catalogEntry(request, 'probe')?.loaded, requests === 2);
+    return response([{ type: 'text', text: 'done' }]);
+  } });
+  try {
+    await harness.run('Use the relevant workflow');
+    await harness.run('A separate task');
+    assert.equal(requests, 3);
+    assert.equal(harness.messages[0].content, 'Use the relevant workflow');
+  } finally { await rm(root, { recursive: true, force: true }); }
 });

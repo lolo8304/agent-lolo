@@ -26,13 +26,18 @@ test('home initialization copies defaults, preserves edits and restricts all sto
   try {
     assert.deepEqual(await initializeHome(directory), { directory, created: true });
     assert.equal(await readFile(join(directory, '.env'), 'utf8'), await readFile(new URL('../../../defaults/config.env', import.meta.url), 'utf8'));
+    for (const profile of ['standard', 'local-small']) {
+      assert.equal(await readFile(join(directory, `.env.${profile}`), 'utf8'), await readFile(new URL(`../../../defaults/config.env.${profile}`, import.meta.url), 'utf8'));
+    }
     await writeFile(join(directory, '.env'), 'MODEL=my-local-model\n');
+    await writeFile(join(directory, '.env.local-small'), 'MAX_RESULT=7777\n');
     await mkdir(join(directory, 'tokens'), { mode: 0o755 });
     await writeFile(join(directory, 'tokens', 'synthetic'), 'fixture', { mode: 0o644 });
     assert.deepEqual(await initializeHome(directory), { directory, created: false });
     assert.equal(await readFile(join(directory, '.env'), 'utf8'), 'MODEL=my-local-model\n');
+    assert.equal(await readFile(join(directory, '.env.local-small'), 'utf8'), 'MAX_RESULT=7777\n');
     if (process.platform !== 'win32') {
-      for (const path of ['', '.env', 'allow-simple-tools.txt', 'tokens', 'tokens/synthetic']) {
+      for (const path of ['', '.env', '.env.standard', '.env.local-small', 'allow-simple-tools.txt', 'tokens', 'tokens/synthetic']) {
         assert.equal((await stat(join(directory, path))).mode & 0o777, PRIVATE_MODE);
       }
     }

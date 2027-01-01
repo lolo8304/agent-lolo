@@ -31,7 +31,7 @@ export async function initializeHome(directory = harnessDirectory()): Promise<{ 
   }
   if (!(await lstat(directory)).isDirectory()) throw new Error('Harness home must be a directory');
   await restrictPermissions(directory);
-  for (const [source, name] of [['config.env', '.env'], ['allow-simple-tools.txt', 'allow-simple-tools.txt']] as const) {
+  for (const [source, name] of [['config.env', '.env'], ['config.env.standard', '.env.standard'], ['config.env.local-small', '.env.local-small'], ['allow-simple-tools.txt', 'allow-simple-tools.txt']] as const) {
     const target = join(directory, name);
     try { await copyFile(new URL(`../../../defaults/${source}`, import.meta.url), target, constants.COPYFILE_EXCL); }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }

@@ -1,4 +1,5 @@
 import { preloadOllama } from './features/ollama/preload.ts';
+import { resolve } from 'node:path';
 import ansiEscapes from 'ansi-escapes';
 import { createOllamaDiagnostics } from './features/ollama/diagnostics.ts';
 import { pickModel, saveDefaultModel } from './features/models/index.ts';
@@ -17,7 +18,6 @@ import { stdin, stdout } from 'node:process';
 import { Agent } from './agent.ts';
 import { verifyOllama, listOllamaModels } from './features/ollama/index.ts';
 import { GUARD_RAILS_OFF_WARNING } from './features/guard-rails/warning.ts';
-import { SUMMARY_TOKENS, createContextFeature, parseContextStrategy } from './features/context/index.ts';
 import { createConsoleFeature } from './features/console/index.ts';
 import { ToolPolicy } from './features/guard-rails/tool-policy.ts';
 import { createGuardRailsFeature, parseGuardRailsMode, parseGateDecision } from './features/guard-rails/index.ts';
@@ -29,9 +29,16 @@ catch (error) {
   process.exit(1);
 }
 if (options.help) { stdout.write(HELP); process.exit(0); }
-const home = await initializeHome();
-process.env.HARNESS_HOME = home.directory;
-const configuration = await loadConfiguration(home.directory);
+let home: Awaited<ReturnType<typeof initializeHome>>;
+let configuration: Awaited<ReturnType<typeof loadConfiguration>>;
+try {
+  home = await initializeHome();
+  process.env.HARNESS_HOME = home.directory;
+  configuration = await loadConfiguration(home.directory, process.cwd(), options.profile);
+} catch (error) {
+  createConsoleFeature().error(error instanceof Error ? error.message : String(error));
+  process.exit(1);
+}
 let configuredModel = process.env.MODEL ?? 'qwen3.5:9b';
 let MODEL = options.model ?? configuredModel;
 const GUARD_RAILS = parseGuardRailsMode(options['guard-rails'] ?? process.env.GUARD_RAILS);
@@ -41,7 +48,7 @@ if (options['guard-rails'] !== undefined) process.env.GUARD_RAILS = GUARD_RAILS;
 let verbosity = options.verbose ? Math.min(2, options.verbose.length) : Math.min(2, Math.max(0, Math.trunc(Number(process.env.VERBOSE) || 0)));
 const consoleFeature = createConsoleFeature({ verbose: () => verbosity });
 for (const path of configuration.loaded) consoleFeature.write(`Loaded configuration: ${path}`);
-consoleFeature.write(`Create or edit ${configuration.project} for your own project settings if needed.`);
+consoleFeature.write(`Shared settings: ${resolve(process.cwd(), '.env')}; profile overrides: .env.${process.env.EXECUTION_PROFILE ?? 'standard'}. Project settings in ${configuration.project} are also supported.`);
 if (home.created) consoleFeature.write(`Created harness directory: ${home.directory}`);
 if (options.clean) {
   const count = await cleanSessions(async count => {
@@ -162,19 +169,14 @@ const makeAgent = (initialMessages: readonly Anthropic.MessageParam[]) => new Ag
   guidance: { snapshot: session.data.guidance, onChange: snapshot => { session.data.guidance = snapshot; } },
   onHistoryChange: messages => session.save(messages),
   model: MODEL,
-  phases: process.env.PHASES !== '0',
+  phases: process.env.PHASES !== undefined ? process.env.PHASES !== '0' : process.env.EXECUTION_PROFILE !== 'local-small',
   maxPhases: Number(process.env.MAX_PHASES ?? 10),
   phaseMaxSteps: Number(process.env.PHASE_MAX_STEPS ?? 12),
   phaseMaxTokens: Number(process.env.PHASE_MAX_TOKENS ?? 300_000),
   maxSteps: Number(process.env.MAX_STEPS ?? 25),
   maxToolRounds: Number(process.env.MAX_TOOL_ROUNDS ?? 10),
   maxTaskTokens: Number(process.env.MAX_TOKENS ?? 300_000),
-  features: [createContextFeature({
-    strategy: parseContextStrategy(process.env.CONTEXT_STRATEGY),
-    compactAt: Number(process.env.COMPACT_AT ?? 90_000),
-    summaryTokens: Number(process.env.SUMMARY_TOKENS ?? SUMMARY_TOKENS),
-    maxResult: Number(process.env.MAX_RESULT ?? 12_000),
-  }), guardRails, consoleFeature, diagnostics, ...(options.streaming ? [createThinkingFeature()] : [])],
+  features: [guardRails, consoleFeature, diagnostics, ...(options.streaming ? [createThinkingFeature()] : [])],
 });
 let agent = makeAgent(initialMessages);
 consoleFeature.write(`Local agent: ${MODEL}. Type /exit or press Ctrl+D / Ctrl+C to quit. Shift+Enter: newline. Option+L: sessions. Option+M / Ctrl+M: models. Option+V: verbosity.`);

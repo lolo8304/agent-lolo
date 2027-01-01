@@ -11,11 +11,14 @@
     "node": ">=26"
   },
   "scripts": {
-    "start": "node --env-file-if-exists=.env src/index.ts",
+    "start": "node src/index.ts",
     "check": "tsc --noEmit",
     "test": "node --import ./test/support/unit-test-guard.ts --test \"test/**/*.test.ts\"",
     "test:coverage": "node --import ./test/support/unit-test-guard.ts --test --experimental-test-coverage --test-coverage-include=\"src/**/*.ts\" --test-coverage-include-all --test-coverage-lines=86 --test-coverage-branches=86 --test-coverage-functions=86 \"test/**/*.test.ts\"",
     "maint:update": "ncu -u -t minor && npm install && npm audit fix --audit-level moderate && npm install",
+    "verify:skills": "node scripts/verify-skills.ts",
+    "evaluate:skills": "node scripts/evaluate-small-model.ts --skills-only",
+    "evaluate:small": "node scripts/evaluate-small-model.ts",
     "test:integration": "node --test \"test/**/*.integration.test.ts\"",
     "install:global": "npm install --global ."
   },
@@ -42,12 +45,15 @@
     "bin/",
     "src/",
     "defaults/",
+    ".env.example",
+    ".env.standard",
+    ".env.local-small",
     "skills/",
     "README.md",
-    "readme-detailed.md",
-    "AGENTS.md",
+    "evaluations/",
+    "scripts/evaluate-small-model.ts",
+    "scripts/verify-skills.ts",
     "agent.md",
-    "skills.md",
-    "security_best_practices_report.md"
+    "docs/"
   ]
 }

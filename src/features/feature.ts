@@ -27,6 +27,10 @@ export interface HarnessFeature {
   readonly name: string;
   /** Runtime-bound commands, registered through the normal authorization pipeline. */
   readonly tools?: readonly ToolCommand[];
+  /** A manual turn starts before any request projections; phases have separate features. */
+  onTurnStart?(prompt: string, history: readonly Anthropic.MessageParam[]): void | Promise<void>;
+  /** Stop inference and remaining tools after a complete result batch. */
+  pauseReason?(): string | undefined;
   onModelStart?(request?: ModelRequest): void | Promise<void>;
   onModelFirstToken?(): void;
   onModelEnd?(): void | Promise<void>;

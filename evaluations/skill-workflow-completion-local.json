@@ -1,0 +1,371 @@
+{
+  "kind": "local-model-fixture-evaluation",
+  "model": "qwen3.5:9b",
+  "commit": "4384b0bdabe07faf0755ba97c05efd8af0f66511",
+  "workingTree": "includes uncommitted changes if present",
+  "hardware": {
+    "platform": "darwin",
+    "arch": "arm64",
+    "cpu": "Apple M4 Pro",
+    "memoryBytes": 25769803776
+  },
+  "metadata": [
+    {
+      "name": "qwen3.5:9b",
+      "digest": "d63f830f28d515fefea546f213fca7a75e9dd5176ef51a6deabc952d1c99a911",
+      "size": 7639229431,
+      "details": {
+        "parent_model": "",
+        "format": "safetensors",
+        "family": "",
+        "families": null,
+        "parameter_size": "",
+        "quantization_level": "",
+        "runner": "mlx"
+      }
+    },
+    {
+      "version": "0.40.26"
+    }
+  ],
+  "contextWindow": 16384,
+  "maxOutputTokens": 512,
+  "results": [
+    {
+      "trial": 1,
+      "profile": "standard",
+      "scenario": "skill-explicit",
+      "passed": true,
+      "calls": 1,
+      "errors": 0,
+      "requests": 2,
+      "promptEstimate": 7717,
+      "promptTokens": 8194,
+      "outputTokens": 174,
+      "elapsedMs": 21462,
+      "paused": false,
+      "pauseKind": null,
+      "skillBodySeen": true,
+      "skillLoads": 0,
+      "skillCalculationVerified": true,
+      "skillToolTrace": [
+        {
+          "tool": "calculate",
+          "outcome": "success"
+        }
+      ],
+      "workflowCompletionEnabled": true,
+      "finalAnswerRequests": 1
+    },
+    {
+      "trial": 1,
+      "profile": "standard",
+      "scenario": "skill-select",
+      "passed": true,
+      "calls": 2,
+      "errors": 0,
+      "requests": 3,
+      "promptEstimate": 13912,
+      "promptTokens": 15165,
+      "outputTokens": 254,
+      "elapsedMs": 24855,
+      "paused": false,
+      "pauseKind": null,
+      "skillBodySeen": true,
+      "skillLoads": 1,
+      "skillCalculationVerified": true,
+      "skillToolTrace": [
+        {
+          "tool": "read_skill",
+          "outcome": "success"
+        },
+        {
+          "tool": "calculate",
+          "outcome": "success"
+        }
+      ],
+      "workflowCompletionEnabled": true,
+      "finalAnswerRequests": 1
+    },
+    {
+      "trial": 1,
+      "profile": "local-small",
+      "scenario": "skill-explicit",
+      "passed": true,
+      "calls": 1,
+      "errors": 0,
+      "requests": 2,
+      "promptEstimate": 5713,
+      "promptTokens": 5214,
+      "outputTokens": 173,
+      "elapsedMs": 14646,
+      "paused": false,
+      "pauseKind": null,
+      "skillBodySeen": true,
+      "skillLoads": 0,
+      "skillCalculationVerified": true,
+      "skillToolTrace": [
+        {
+          "tool": "calculate",
+          "outcome": "success"
+        }
+      ],
+      "workflowCompletionEnabled": true,
+      "finalAnswerRequests": 1
+    },
+    {
+      "trial": 1,
+      "profile": "local-small",
+      "scenario": "skill-select",
+      "passed": true,
+      "calls": 2,
+      "errors": 0,
+      "requests": 3,
+      "promptEstimate": 9816,
+      "promptTokens": 9112,
+      "outputTokens": 259,
+      "elapsedMs": 13941,
+      "paused": false,
+      "pauseKind": null,
+      "skillBodySeen": true,
+      "skillLoads": 1,
+      "skillCalculationVerified": true,
+      "skillToolTrace": [
+        {
+          "tool": "read_skill",
+          "outcome": "success"
+        },
+        {
+          "tool": "calculate",
+          "outcome": "success"
+        }
+      ],
+      "workflowCompletionEnabled": true,
+      "finalAnswerRequests": 1
+    },
+    {
+      "trial": 2,
+      "profile": "standard",
+      "scenario": "skill-explicit",
+      "passed": true,
+      "calls": 1,
+      "errors": 0,
+      "requests": 2,
+      "promptEstimate": 7700,
+      "promptTokens": 8176,
+      "outputTokens": 164,
+      "elapsedMs": 18086,
+      "paused": false,
+      "pauseKind": null,
+      "skillBodySeen": true,
+      "skillLoads": 0,
+      "skillCalculationVerified": true,
+      "skillToolTrace": [
+        {
+          "tool": "calculate",
+          "outcome": "success"
+        }
+      ],
+      "workflowCompletionEnabled": true,
+      "finalAnswerRequests": 1
+    },
+    {
+      "trial": 2,
+      "profile": "standard",
+      "scenario": "skill-select",
+      "passed": true,
+      "calls": 2,
+      "errors": 0,
+      "requests": 3,
+      "promptEstimate": 13935,
+      "promptTokens": 15202,
+      "outputTokens": 285,
+      "elapsedMs": 10774,
+      "paused": false,
+      "pauseKind": null,
+      "skillBodySeen": true,
+      "skillLoads": 1,
+      "skillCalculationVerified": true,
+      "skillToolTrace": [
+        {
+          "tool": "read_skill",
+          "outcome": "success"
+        },
+        {
+          "tool": "calculate",
+          "outcome": "success"
+        }
+      ],
+      "workflowCompletionEnabled": true,
+      "finalAnswerRequests": 1
+    },
+    {
+      "trial": 2,
+      "profile": "local-small",
+      "scenario": "skill-explicit",
+      "passed": true,
+      "calls": 1,
+      "errors": 0,
+      "requests": 2,
+      "promptEstimate": 5706,
+      "promptTokens": 5216,
+      "outputTokens": 164,
+      "elapsedMs": 10859,
+      "paused": false,
+      "pauseKind": null,
+      "skillBodySeen": true,
+      "skillLoads": 0,
+      "skillCalculationVerified": true,
+      "skillToolTrace": [
+        {
+          "tool": "calculate",
+          "outcome": "success"
+        }
+      ],
+      "workflowCompletionEnabled": true,
+      "finalAnswerRequests": 1
+    },
+    {
+      "trial": 2,
+      "profile": "local-small",
+      "scenario": "skill-select",
+      "passed": true,
+      "calls": 2,
+      "errors": 0,
+      "requests": 3,
+      "promptEstimate": 9904,
+      "promptTokens": 9115,
+      "outputTokens": 365,
+      "elapsedMs": 11661,
+      "paused": false,
+      "pauseKind": null,
+      "skillBodySeen": true,
+      "skillLoads": 1,
+      "skillCalculationVerified": true,
+      "skillToolTrace": [
+        {
+          "tool": "read_skill",
+          "outcome": "success"
+        },
+        {
+          "tool": "calculate",
+          "outcome": "success"
+        }
+      ],
+      "workflowCompletionEnabled": true,
+      "finalAnswerRequests": 1
+    },
+    {
+      "trial": 3,
+      "profile": "standard",
+      "scenario": "skill-explicit",
+      "passed": true,
+      "calls": 1,
+      "errors": 0,
+      "requests": 2,
+      "promptEstimate": 7726,
+      "promptTokens": 8197,
+      "outputTokens": 172,
+      "elapsedMs": 3729,
+      "paused": false,
+      "pauseKind": null,
+      "skillBodySeen": true,
+      "skillLoads": 0,
+      "skillCalculationVerified": true,
+      "skillToolTrace": [
+        {
+          "tool": "calculate",
+          "outcome": "success"
+        }
+      ],
+      "workflowCompletionEnabled": true,
+      "finalAnswerRequests": 1
+    },
+    {
+      "trial": 3,
+      "profile": "standard",
+      "scenario": "skill-select",
+      "passed": true,
+      "calls": 2,
+      "errors": 0,
+      "requests": 3,
+      "promptEstimate": 13884,
+      "promptTokens": 15145,
+      "outputTokens": 226,
+      "elapsedMs": 5790,
+      "paused": false,
+      "pauseKind": null,
+      "skillBodySeen": true,
+      "skillLoads": 1,
+      "skillCalculationVerified": true,
+      "skillToolTrace": [
+        {
+          "tool": "read_skill",
+          "outcome": "success"
+        },
+        {
+          "tool": "calculate",
+          "outcome": "success"
+        }
+      ],
+      "workflowCompletionEnabled": true,
+      "finalAnswerRequests": 1
+    },
+    {
+      "trial": 3,
+      "profile": "local-small",
+      "scenario": "skill-explicit",
+      "passed": true,
+      "calls": 1,
+      "errors": 0,
+      "requests": 2,
+      "promptEstimate": 5708,
+      "promptTokens": 5214,
+      "outputTokens": 187,
+      "elapsedMs": 3948,
+      "paused": false,
+      "pauseKind": null,
+      "skillBodySeen": true,
+      "skillLoads": 0,
+      "skillCalculationVerified": true,
+      "skillToolTrace": [
+        {
+          "tool": "calculate",
+          "outcome": "success"
+        }
+      ],
+      "workflowCompletionEnabled": true,
+      "finalAnswerRequests": 1
+    },
+    {
+      "trial": 3,
+      "profile": "local-small",
+      "scenario": "skill-select",
+      "passed": true,
+      "calls": 2,
+      "errors": 0,
+      "requests": 3,
+      "promptEstimate": 9888,
+      "promptTokens": 9115,
+      "outputTokens": 316,
+      "elapsedMs": 6607,
+      "paused": false,
+      "pauseKind": null,
+      "skillBodySeen": true,
+      "skillLoads": 1,
+      "skillCalculationVerified": true,
+      "skillToolTrace": [
+        {
+          "tool": "read_skill",
+          "outcome": "success"
+        },
+        {
+          "tool": "calculate",
+          "outcome": "success"
+        }
+      ],
+      "workflowCompletionEnabled": true,
+      "finalAnswerRequests": 1
+    }
+  ]
+}

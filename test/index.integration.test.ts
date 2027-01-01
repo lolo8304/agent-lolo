@@ -625,7 +625,8 @@ test('startup reads project .harness/.env and identifies loaded files and projec
     const canonicalProject = await realpath(project);
     assert.ok(session.text.includes(`Loaded configuration: ${canonicalProject}`));
     assert.ok(session.text.includes(`Loaded configuration: ${join(state, '.env')}`));
-    assert.ok(session.text.includes(`Create or edit ${canonicalProject}`));
+    assert.ok(session.text.includes(`Shared settings: ${join(await realpath(root), '.env')}`));
+    assert.ok(session.text.includes(`Project settings in ${canonicalProject}`));
     assert.ok(session.text.includes(`Local agent: ${MODEL}`));
     assert.equal(await session.exit(), 0);
   } finally { await session.dispose(); await fixture.close(); await rm(root, { recursive: true, force: true }); }

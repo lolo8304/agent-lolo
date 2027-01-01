@@ -1,0 +1,210 @@
+{
+  "kind": "local-model-fixture-evaluation",
+  "model": "qwen3.5:9b",
+  "commit": "4384b0bdabe07faf0755ba97c05efd8af0f66511",
+  "workingTree": "includes uncommitted changes if present",
+  "hardware": {
+    "platform": "darwin",
+    "arch": "arm64",
+    "cpu": "Apple M4 Pro",
+    "memoryBytes": 25769803776
+  },
+  "metadata": [
+    {
+      "name": "qwen3.5:9b",
+      "digest": "d63f830f28d515fefea546f213fca7a75e9dd5176ef51a6deabc952d1c99a911",
+      "size": 7639229431,
+      "details": {
+        "parent_model": "",
+        "format": "safetensors",
+        "family": "",
+        "families": null,
+        "parameter_size": "",
+        "quantization_level": "",
+        "runner": "mlx"
+      }
+    },
+    {
+      "version": "0.40.26"
+    }
+  ],
+  "contextWindow": 16384,
+  "maxOutputTokens": 512,
+  "results": [
+    {
+      "trial": 1,
+      "profile": "standard",
+      "scenario": "skill-explicit",
+      "passed": true,
+      "calls": 1,
+      "errors": 0,
+      "requests": 2,
+      "promptEstimate": 11503,
+      "promptTokens": 13383,
+      "outputTokens": 181,
+      "elapsedMs": 3333,
+      "paused": false,
+      "pauseKind": null,
+      "skillBodySeen": true,
+      "skillLoads": 0,
+      "skillCalculationVerified": true,
+      "skillToolTrace": [
+        {
+          "tool": "calculate",
+          "outcome": "success"
+        }
+      ]
+    },
+    {
+      "trial": 1,
+      "profile": "standard",
+      "scenario": "skill-select",
+      "passed": false,
+      "calls": 3,
+      "errors": 0,
+      "requests": 4,
+      "promptEstimate": 23817,
+      "promptTokens": 27375,
+      "outputTokens": 351,
+      "elapsedMs": 6565,
+      "paused": false,
+      "pauseKind": null,
+      "skillBodySeen": true,
+      "skillLoads": 1,
+      "skillCalculationVerified": true,
+      "skillToolTrace": [
+        {
+          "tool": "read_skill",
+          "outcome": "success"
+        },
+        {
+          "tool": "calculate",
+          "outcome": "success"
+        },
+        {
+          "tool": "calculate",
+          "outcome": "success"
+        }
+      ]
+    },
+    {
+      "trial": 2,
+      "profile": "standard",
+      "scenario": "skill-explicit",
+      "passed": false,
+      "calls": 2,
+      "errors": 1,
+      "requests": 3,
+      "promptEstimate": 17480,
+      "promptTokens": 20271,
+      "outputTokens": 259,
+      "elapsedMs": 4649,
+      "paused": false,
+      "pauseKind": null,
+      "skillBodySeen": true,
+      "skillLoads": 0,
+      "skillCalculationVerified": true,
+      "skillToolTrace": [
+        {
+          "tool": "calculate",
+          "outcome": "success"
+        },
+        {
+          "tool": "bash",
+          "outcome": "error",
+          "errorKind": "fixture-unavailable"
+        }
+      ]
+    },
+    {
+      "trial": 2,
+      "profile": "standard",
+      "scenario": "skill-select",
+      "passed": false,
+      "calls": 3,
+      "errors": 1,
+      "requests": 4,
+      "promptEstimate": 23837,
+      "promptTokens": 27384,
+      "outputTokens": 383,
+      "elapsedMs": 7186,
+      "paused": false,
+      "pauseKind": null,
+      "skillBodySeen": true,
+      "skillLoads": 1,
+      "skillCalculationVerified": true,
+      "skillToolTrace": [
+        {
+          "tool": "read_skill",
+          "outcome": "success"
+        },
+        {
+          "tool": "calculate",
+          "outcome": "success"
+        },
+        {
+          "tool": "bash",
+          "outcome": "error",
+          "errorKind": "fixture-unavailable"
+        }
+      ]
+    },
+    {
+      "trial": 3,
+      "profile": "standard",
+      "scenario": "skill-explicit",
+      "passed": true,
+      "calls": 1,
+      "errors": 0,
+      "requests": 2,
+      "promptEstimate": 11486,
+      "promptTokens": 13359,
+      "outputTokens": 145,
+      "elapsedMs": 2485,
+      "paused": false,
+      "pauseKind": null,
+      "skillBodySeen": true,
+      "skillLoads": 0,
+      "skillCalculationVerified": true,
+      "skillToolTrace": [
+        {
+          "tool": "calculate",
+          "outcome": "success"
+        }
+      ]
+    },
+    {
+      "trial": 3,
+      "profile": "standard",
+      "scenario": "skill-select",
+      "passed": false,
+      "calls": 3,
+      "errors": 1,
+      "requests": 4,
+      "promptEstimate": 23764,
+      "promptTokens": 27317,
+      "outputTokens": 393,
+      "elapsedMs": 7076,
+      "paused": false,
+      "pauseKind": null,
+      "skillBodySeen": true,
+      "skillLoads": 1,
+      "skillCalculationVerified": true,
+      "skillToolTrace": [
+        {
+          "tool": "read_skill",
+          "outcome": "success"
+        },
+        {
+          "tool": "calculate",
+          "outcome": "success"
+        },
+        {
+          "tool": "bash",
+          "outcome": "error",
+          "errorKind": "fixture-unavailable"
+        }
+      ]
+    }
+  ]
+}

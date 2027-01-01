@@ -1,14 +1,45 @@
-import { test } from 'node:test';
+import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, rm, symlink } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, rm, symlink, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ModelRequest } from '../../../src/features/feature.ts';
-import { createSkillsFeature } from '../../../src/features/skills/index.ts';
+import { createSkillsFeature, verifySkills } from '../../../src/features/skills/index.ts';
+
+const previousHome = process.env.HARNESS_HOME;
+let home: string;
+before(async () => { home = await mkdtemp(join(tmpdir(), 'harness-skills-test-home-')); process.env.HARNESS_HOME = home; });
+after(async () => {
+  if (previousHome === undefined) delete process.env.HARNESS_HOME; else process.env.HARNESS_HOME = previousHome;
+  await rm(home, { recursive: true, force: true });
+});
 
 const request = (text: string): ModelRequest => ({ model: 'test', max_tokens: 100, system: 'Base rules', messages: [{ role: 'user', content: text }] });
 const noModel = async (): Promise<never> => { throw new Error('Selection must not call a model'); };
 const skill = (triggers: string, body: string) => `---\ndescription: Fixture workflow\ntriggers: ${triggers}\n---\n${body}`;
+
+test('standalone verification validates the runtime catalog and returns names/paths without executing or exposing bodies', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'harness-skills-verify-'));
+  await mkdir(join(root, 'skills'));
+  const path = join(root, 'skills', 'skill-verify-fixture.md');
+  try {
+    await writeFile(path, skill('verify', 'SYNTHETIC_PRIVATE_BODY\nDo not execute this workflow during validation.'));
+    const verified = await verifySkills({ directory: root });
+    const resolved = await realpath(path);
+    assert.ok(verified.some(item => item.name === 'verify-fixture' && item.path === resolved));
+    assert.ok(verified.some(item => item.name === 'typescript-test'));
+    assert.doesNotMatch(JSON.stringify(verified), /SYNTHETIC_PRIVATE_BODY/);
+    await writeFile(path, 'Invalid metadata');
+    await assert.rejects(verifySkills({ directory: root }), /metadata/);
+    await rm(path);
+    await mkdir(join(root, '.ssh'));
+    await writeFile(join(root, '.ssh', 'synthetic'), skill('verify', 'SYNTHETIC_ONLY'));
+    await symlink(join(root, '.ssh', 'synthetic'), path);
+    let approvals = 0;
+    await assert.rejects(verifySkills({ directory: root, authorize: async () => { approvals++; return false; } }), /Protected file access denied/);
+    assert.ok(approvals > 0);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
 
 test('built-in workflows load through explicit names without changing the transcript', async () => {
   const root = await mkdtemp(join(tmpdir(), 'harness-skills-'));
@@ -21,6 +52,8 @@ test('built-in workflows load through explicit names without changing the transc
       ['Test the code', 'typescript-test', 'sequential'],
       ['Run the code', 'typescript-run', 'npm start'],
       ['Use $typescript-test', 'typescript-test', 'sequential'],
+      ['Use $bash-task', 'bash-task', "python3 - 'example value'"],
+      ['Use skill-bash-task.md', 'bash-task', 'fresh one-time deletion confirmation'],
       ['Investigate a bug', 'systematic-debugging', 'Root cause investigation'],
       ['Fix unexpected behavior', 'systematic-debugging', 'One hypothesis'],
       ['The build is failing', 'systematic-debugging', 'regression test'],

@@ -13,6 +13,7 @@ export interface RunToolsOptions {
   executionAllowed?: boolean;
   blockedReason?: string;
   context?: ToolExecutionContext;
+  maxToolCalls?: number;
   /** Persist the completed prefix before starting the next sequential tool. */
   onResults?(results: readonly Anthropic.ToolResultBlockParam[]): Promise<void>;
 }
@@ -25,6 +26,7 @@ export async function runTools(
   const factory = options.tools instanceof ToolFactory ? options.tools : new ToolFactory(options.tools);
   const features = options.features ?? [];
   const results: Anthropic.ToolResultBlockParam[] = [];
+  if (options.maxToolCalls !== undefined && (!Number.isSafeInteger(options.maxToolCalls) || options.maxToolCalls < 1)) throw new Error('maxToolCalls must be a positive safe integer');
   // Sequential execution preserves file and shell side-effect ordering.
   for (const call of content) {
     if (call.type !== 'tool_use') continue;
@@ -32,13 +34,14 @@ export async function runTools(
       type: 'tool_result', tool_use_id: call.id, content: message, is_error: true,
     });
     const exhausted = options.context?.budget.pauseReason();
+    const stopped = features.map(feature => feature.pauseReason?.()).find(Boolean);
     if (options.signal?.aborted) {
       results.push(failure('Agent interrupted before tool execution.'));
       await options.onResults?.(results);
       continue;
     }
-    if (options.executionAllowed === false || exhausted) {
-      results.push(failure(exhausted ?? options.blockedReason ?? 'Tool round limit reached'));
+    if (options.executionAllowed === false || exhausted || stopped || results.length >= (options.maxToolCalls ?? Infinity)) {
+      results.push(failure(exhausted ?? stopped ?? options.blockedReason ?? (options.executionAllowed === false ? 'Tool round limit reached' : 'Tool batch limit reached before tool execution. Inspect previous results and request the next operation separately.')));
       await options.onResults?.(results);
       continue;
     }

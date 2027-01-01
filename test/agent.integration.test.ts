@@ -2,6 +2,26 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Agent } from '../src/agent.ts';
 
+test('profile transport checks the loaded context after preload and sends no inference on mismatch', async () => {
+  const { modelServer, MODEL } = await import('./support/model-server.ts');
+  for (const contextLength of [4096, 16384]) {
+    const fixture = await modelServer({ hello: {} }, { contextLength });
+    try {
+      const agent = new Agent({ profile: 'local-small', model: MODEL, baseURL: fixture.url, skills: false, tools: [], features: [{ name: 'guidance:agent.md' }] });
+      if (contextLength === 4096) {
+        await assert.rejects(agent.runAgent('hello'), /No inference was sent/);
+        assert.equal(fixture.requests.length, 0);
+      } else {
+        await agent.runAgent('hello');
+        await agent.runAgent('hello');
+        assert.equal(fixture.requests.length, 2);
+      }
+      assert.equal(fixture.preloads.length, 1);
+      assert.deepEqual(fixture.errors, []);
+    } finally { await fixture.close(); }
+  }
+});
+
 test('default library transport preloads its model once before sending conversation requests', async () => {
   const { modelServer, MODEL } = await import('./support/model-server.ts');
   const fixture = await modelServer({ hello: {} });

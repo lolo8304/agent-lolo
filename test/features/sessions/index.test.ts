@@ -12,6 +12,8 @@ test('CLI accepts help, list and resume while rejecting ambiguous or unsafe argu
   assert.equal(cliOptions(['--list']).list, true);
   assert.equal(cliOptions(['--clean']).clean, true);
   assert.equal(cliOptions(['--streaming']).streaming, true);
+  assert.equal(cliOptions(['--profile', 'local-small']).profile, 'local-small');
+  assert.equal(cliOptions(['--profile=standard']).profile, 'standard');
   assert.equal(cliOptions([]).streaming, undefined);
   assert.deepEqual(cliOptions(['-v']).verbose, [true]);
   assert.deepEqual(cliOptions(['-vv']).verbose, [true, true]);
@@ -19,7 +21,7 @@ test('CLI accepts help, list and resume while rejecting ambiguous or unsafe argu
   assert.deepEqual(cliOptions([]), { __proto__: null });
   const id = '99560fbe-74c4-4f48-a8f6-c3df9f20b5da';
   assert.equal(cliOptions(['-s', id]).session, id);
-  for (const args of [['--clean', '--list'], ['--list', '-h'], ['-s', '../bad'], ['--bogus'], ['-s'], ['positional']]) assert.throws(() => cliOptions(args));
+  for (const args of [['--clean', '--list'], ['--list', '-h'], ['-s', '../bad'], ['--bogus'], ['-s'], ['positional'], ['--profile'], ['--profile', '../bad'], ['--profile', 'unknown']]) assert.throws(() => cliOptions(args));
 });
 
 test('sessions round trip full tool context with UUIDs, metadata and private permissions', async () => {

@@ -2,7 +2,7 @@
 
 These workflows apply to [agent-lolo](https://github.com/lolo8304/agent-lolo), whose npm package and global CLI command are named `agent-lolo`. Run `npm run install:global` from the checkout to install the command.
 
-This file documents engineering workflows and product capabilities. The runtime loads selected Markdown skills as described below; this guide itself is not automatically executed and skills never grant tool permissions. Contributor instructions live in [AGENTS.md](AGENTS.md); implementation architecture lives in [agent.md](agent.md).
+This file documents engineering workflows and product capabilities. The runtime loads selected Markdown skills as described below; this guide itself is not automatically executed and skills never grant tool permissions. Contributor instructions live in [AGENTS.md](AGENTS.md); implementation architecture lives in [agent.md](../agent.md).
 
 ## Runtime Markdown skills
 
@@ -10,12 +10,12 @@ By default (`SKILLS=1`), the agent discovers bundled `skills/skill-*.md` files p
 
 | Built-in file | Use |
 | --- | --- |
-| [skill-typescript-bootstrap.md](skills/skill-typescript-bootstrap.md) | Coordinate end-to-end Node.js/TypeScript setup and verify the resulting project |
-| [skill-typescript-init.md](skills/skill-typescript-init.md) | Initialize a repository with `src/`, mirrored `test/` and a project-appropriate `.gitignore` |
-| [skill-typescript-write.md](skills/skill-typescript-write.md) | Implement, fix or refactor TypeScript |
-| [skill-typescript-build.md](skills/skill-typescript-build.md) | Check types or build using existing scripts |
-| [skill-typescript-test.md](skills/skill-typescript-test.md) | Run command-line verification sequentially and inspect every result |
-| [skill-typescript-run.md](skills/skill-typescript-run.md) | Launch code using the existing runtime and project scripts |
+| [skill-typescript-bootstrap.md](../skills/skill-typescript-bootstrap.md) | Coordinate end-to-end Node.js/TypeScript setup and verify the resulting project |
+| [skill-typescript-init.md](../skills/skill-typescript-init.md) | Initialize a repository with `src/`, mirrored `test/` and a project-appropriate `.gitignore` |
+| [skill-typescript-write.md](../skills/skill-typescript-write.md) | Implement, fix or refactor TypeScript |
+| [skill-typescript-build.md](../skills/skill-typescript-build.md) | Check types or build using existing scripts |
+| [skill-typescript-test.md](../skills/skill-typescript-test.md) | Run command-line verification sequentially and inspect every result |
+| [skill-typescript-run.md](../skills/skill-typescript-run.md) | Launch code using the existing runtime and project scripts |
 
 A skill starts with two plain-text metadata fields, followed by its Markdown instructions:
 
@@ -32,9 +32,9 @@ Wait for each result before starting the next command.
 
 This is a small metadata format, not a general YAML parser: use one description line and an optional comma-separated triggers line, without YAML quoting or lists. Description must be nonempty and at most 240 characters; optionally provide 1–32 nonempty triggers of at most 80 characters each. The body must be nonempty UTF-8 Markdown. Each file is limited to 32 KiB, the discovered catalog to 32 files and 128 KiB before overrides. Other filenames are ignored. Invalid skill files fail the turn clearly rather than being silently truncated.
 
-Before the first model request for each manual user prompt, the feature reloads and validates the catalog. The outgoing request includes compact entries containing name, description and optional trigger hints, without unselected instruction bodies. The model chooses a relevant workflow by description and task context, then calls `read_skill({ name: "typescript-test" })`. Only exact catalog names are accepted; paths and extra arguments are rejected. Triggers are hints, not automatic selection rules, and can be omitted entirely. Explicit `$typescript-test` or `skill-typescript-test.md` mentions automatically load that skill's full guidance.
+Before the first model request for each manual user prompt, the feature reloads and validates the catalog. The outgoing request includes compact entries containing name, description, a per-turn `loaded` boolean and optional trigger hints, without unselected instruction bodies. Models load relevant entries marked `loaded:false`; `loaded:true` means the guidance is already active. The model chooses a relevant workflow by description and task context, then calls `read_skill({ name: "typescript-test" })`. Only exact catalog names are accepted; paths and extra arguments are rejected. Triggers are hints, not automatic selection rules, and can be omitted entirely. Explicit `$typescript-test` or `skill-typescript-test.md` mentions automatically load that skill's full guidance.
 
-Catalog and selected guidance are appended only to the outgoing request projection before compaction. Original messages, complete assistant blocks and grouped tool results remain unchanged. Model-selected `read_skill` calls and their results are normal retained tool blocks. Selection and the validated catalog snapshot stay stable across tool rounds; loaded guidance remains in the turn's projection. Files refresh at the next manual prompt, including resumed sessions. Phase workers have fresh catalogs, selection state and loader instances using their own briefs.
+Catalog and selected guidance are appended only to the outgoing request projection before compaction. Original messages, complete assistant blocks and grouped tool results remain unchanged. Model-selected `read_skill` calls and their results are normal retained tool blocks. Validated skill contents stay stable across tool rounds; successful loader calls update the loaded status and extend selected guidance in the turn's projection. Files refresh at the next manual prompt, including resumed sessions. Phase workers have fresh catalogs, selection state and loader instances using their own briefs.
 
 Catalog discovery reads whole files locally for validation and protected-target approval; lazy loading limits model context rather than local filesystem reads. No separate classifier inference is used. Loading a skill uses a normal tool round and shares model-call, token and phase budgets. Runtime-bound feature commands are exposed through `HarnessFeature.tools` and registered by the harness alongside supplied tools, with duplicate names rejected. `read_skill` uses `defineTool`, read permission, strict Zod validation and the existing sequential authorization/result pipeline.
 
@@ -94,7 +94,7 @@ Runtime-bound operations such as `run_phase` use an explicit factory in their do
 
 Implement `HarnessFeature` hooks in a dedicated feature folder and plug them into Agent options. Stateful features implement `fork` for phases. Presentation hooks must not mutate the conversation or replace authorization decisions. Model requests made by a feature must use the supplied budgeted callback.
 
-A replacement harness must retain the behavior contract in AGENTS.md: full assistant blocks, grouped tool results, sequential authorization/execution, root and phase budgets, pause/history behavior, local model verification, source-level file checks, mandatory delete approvals and terminal sanitation. Add regression coverage for these contracts before switching the CLI over.
+A replacement harness must retain the behavior contract in [AGENTS.md](AGENTS.md): full assistant blocks, grouped tool results, sequential authorization/execution, root and phase budgets, pause/history behavior, local model verification, source-level file checks, mandatory delete approvals and terminal sanitation. Add regression coverage for these contracts before switching the CLI over.
 
 ## Verification commands
 
@@ -124,6 +124,12 @@ Automatic budget recovery uses the optional `HarnessFeature.compactContext(reque
 
 Session persistence starts at the first complete nonempty lead assistant text response, even when it contains tool calls. `runTools` awaits its optional `onResults(completedPrefix)` callback after each result, including blocked/error results, before the next tool starts. Harness checkpoints update one grouped user result message; resume fills only missing results with unknown-outcome errors and never replays tools. Complete received steps must survive later model failures. Keep phase worker histories isolated from lead checkpoint callbacks.
 
+## Bash tasks
+
+Invoke `$bash-task` or `skill-bash-task.md` to load the bundled command-line workflow. Its standard metadata also makes it available for model selection through `read_skill({ name: 'bash-task' })`. Project overrides follow the normal `skills/skill-*.md` rules.
+
+The workflow requires a short plan, prerequisite checks, sequential Bash calls and verified results. Its ripgrep task checks `rg`, lists candidate files, searches literal text with filenames/line numbers and distinguishes no matches (exit 1) from errors (exit 2). Python uses `python3` with quoted static heredocs and data arguments. Execute and protected-file approvals remain unchanged; deletion needs fresh confirmation in every mode. It adds no sandbox, dependency installation or configuration. See [the workflow](../skills/skill-bash-task.md) and [implementation plan](bash-task-implementation-plan.md).
+
 ## Bootstrap benchmark
 
 `MODEL=qwen3.5:9b node scripts/benchmark-bootstrap.ts [output-directory] [runs]` defaults to three sequential trials in a newly created temporary directory. Each run requires a fresh project directory and uses the real Agent/Harness with `$typescript-bootstrap`, installed loopback Ollama, the same 45-step/40-round/500,000-token limits as the original baseline, and a 15-minute outer deadline. Normal configured compaction behavior remains active. No model is downloaded. npm dependency installation and local Git initialization are part of the benchmark task; no staging, commits, remotes, pushes or real-account authentication are requested.
@@ -143,3 +149,29 @@ Context projections must reuse saved summaries before estimating COMPACT_AT, pre
 Bootstrap follow-up recipes include a complete subprocess helper using `fileURLToPath(new URL('../src/index.js', import.meta.url))`, direct status checks, runtime `args.map(Number)` conversion and a literal `.gitignore` with dotted example exceptions. Requested local Git initialization/inspection happens before lengthy debugging; staging, identity changes, commits and remotes require their own scope. The fresh-project scripts do not delete output. Existing cleanup hooks remain optional and require fresh deletion consent; no-deletion tasks cannot execute them.
 
 The benchmark checks common literal package lifecycle cleanup forms (including nested npm scripts) before model execution and independent verification, and its confirmation callback rejects common out-of-scope staging/commit/push/remote-mutation forms. These checks are limited patterns, not universal shell or JavaScript interception; normal off-mode bypass rules remain intact except the required deletion gate. `read_skill` is in the benchmark confirmation scope for strict mode. Every run now saves `recovered-context.json` and recovery metadata separately from the raw context/transcript, using `recoverHistory` without replay; context metadata states whether the normal session was persisted.
+
+## Small-model profile integration
+
+`EXECUTION_PROFILE=local-small` retains project guidance and the on-demand skill catalog/loader. It adds short execution guidance, explicit base-tool groups, bounded input/output, loop pauses and observed execution evidence. Do not treat tool groups as permissions or add a second skill classifier. Workflow tools are registered through existing feature factories. New `onTurnStart` and `pauseReason` hooks support turn-local state and pauses without dropping tool results; stateful features must fork for phases. Apply context reduction after guidance and evidence projections and retain the complete transcript. See [configuration and extension details](local-small-model-optimization.md).
+
+## Verifying skills
+
+`npm run verify:skills` calls `verifySkills()` from `src/features/skills/index.ts`. It validates the same catalog used by the agent: recognized filenames, UTF-8, description/triggers, nonempty bodies, individual/catalog limits and project overrides. Unrecognized filenames remain ignored, matching runtime discovery. The command reports validated names and resolved paths as JSON, returns nonzero on invalid/denied content, performs no model inference and never executes workflow instructions. Protected reads retain the existing safe-file checks and selected off-mode behavior; the headless command cannot grant informed approval. This checks catalog validity, not the semantic correctness of arbitrary instructions.
+
+`npm run evaluate:skills -- --trials=3` checks explicit `$evaluation-check` loading and model-selected `read_skill` loading under both execution profiles. Add `--local` to use installed loopback Ollama (`MODEL`); `--scenario=skill-explicit` or `--scenario=skill-select` selects one case. The evaluation uses the production loader, bundled catalog and one temporary synthetic project skill, then removes its own fixture directory. It executes only immutable tool adapters and a pure calculation; it does not execute bundled shell, Git, authentication or Kubernetes workflows. It creates no home configuration or session.
+
+Passing requires selected guidance to reach a model request, a successful calculation of 2 + 3 using `calculate`, the expected final code, no tool errors and a complete response. Model selection also requires exactly one successful `read_skill` before the calculation; explicit mentions must avoid reloading the already included skill. Metrics include `skillBodySeen`, `skillLoads` and `skillCalculationVerified`. A claimed code without execution, calculation before selection, unavailable loader or truncated answer fails. Existing tests additionally exercise unknown names, invalid arguments, permission denial, protected targets, catalog refresh/overrides and independent phase loaders.
+
+Skill-evaluation reports also include a bounded `skillToolTrace` (up to 64 entries), recording recognized tool names, success/error and fixed error categories. Unknown names are replaced with a placeholder. Arguments, tool-result payloads, commands and workflow bodies are excluded. The trace preserves failing trials for diagnosis rather than relaxing pass criteria. The default completion guidance tells the model to answer directly once observed results satisfy the request, while retaining tools for remaining work and verification.
+
+## Profile configuration files and CLI selection
+
+Shared settings belong in `.env`, with `EXECUTION_PROFILE=standard` or `local-small` selecting the default. The CLI reads home `.env`, working-directory `.env`, then project `.harness/.env`. It then overlays the matching `.env.<profile>` files in that same scope order. Profile-file values override shared file values; explicit process variables still win. `--profile <name>` overrides the selector for one invocation; `--model` and `--guard-rails` remain run-only overrides for their keys. Only standard/local-small are accepted, and profile files cannot redirect to another selector.
+
+Packaged profiles are defaults/config.env.standard and defaults/config.env.local-small, mirrored by the repository `.env.standard`/`.env.local-small`; shared defaults mirror `.env.example`. Missing home files are seeded with owner-only 0700 permissions, preserving existing files. Configuration reads require regular single-link files, checked descriptors, bounded valid UTF-8 and atomic environment application after validation. Do not change the startup-owned HARNESS_HOME from profile settings. CLI loading handles `.env` itself, so npm start no longer preloads it using Node's --env-file flag.
+
+## Completion contract integration
+
+Supply `workflow.verify` only from trusted application code, using actual retained tool results as postconditions. It receives a snapshot and the shared abort signal. Once checks pass, the harness uses the existing budgeted loop for a tool-free final answer. It retains and blocks every unexpected final tool proposal and fails verification. Phase agents do not inherit lead completion callbacks. No contract is enabled automatically by a profile or repository skill.
+
+The two skill fixtures enable a contract that checks projected guidance and the ordered successful read_skill/calculate results for exactly 2 + 3. Evaluation counts all proposed calls and matching results from history, including skipped/blocked calls, and records finalAnswerRequests. Existing false-completion, incorrect-operation and load-order cases remain failures. The contract prevents execution after verified completion; it does not excuse provider noncompliance or prove the semantics of arbitrary workflows.

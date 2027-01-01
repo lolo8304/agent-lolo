@@ -1,10 +1,14 @@
 import { createProgressFeature } from './features/progress/index.ts';
+import type { WorkflowCompletionContract } from './features/workflow/index.ts';
+import { createLoopFeature } from './features/progress/loops.ts';
+import { createEvidenceFeature } from './features/progress/evidence.ts';
+import { executionProfile, profileDefaults, inputAllowance, selectTools, SMALL_MODEL_PROMPT, type ExecutionProfile } from './features/models/profile.ts';
 import { preloadOllama } from './features/ollama/preload.ts';
 import { createGuidanceFeature, type GuidanceSnapshot } from './features/guidance/index.ts';
 import { createSkillsFeature } from './features/skills/index.ts';
 import { withCancellation } from './features/cancellation/index.ts';
 import Anthropic from '@anthropic-ai/sdk';
-import { verifyOllama, localOllamaURL } from './features/ollama/index.ts';
+import { verifyOllama, verifyRuntimeContext, localOllamaURL } from './features/ollama/index.ts';
 import { createGuardRailsFeature, parseGuardRailsMode } from './features/guard-rails/index.ts';
 import { parseValidateXML } from './features/xml-validation/index.ts';
 import { AgentHarness, type CreateMessage } from './harness.ts';
@@ -16,6 +20,14 @@ import type { TaskBudget } from './features/guard-rails/budget.ts';
 import { tools as defaultTools, type AgentTool } from './tools.ts';
 
 export interface AgentOptions {
+  workflow?: WorkflowCompletionContract;
+  profile?: ExecutionProfile;
+  contextWindow?: number;
+  contextMargin?: number;
+  toolGroups?: string;
+  maxRepeatedFailures?: number;
+  maxToolCallsPerResponse?: number;
+  evidence?: boolean;
   model?: string;
   signal?: AbortSignal;
   streaming?: boolean;
@@ -51,6 +63,14 @@ export class Agent {
   private readonly signal?: AbortSignal;
 
   constructor(options: AgentOptions = {}) {
+    const profile = executionProfile(options.profile ?? process.env.EXECUTION_PROFILE);
+    const defaults = profileDefaults(profile);
+    const maxTokens = options.maxTokens ?? Number(process.env.MAX_OUTPUT_TOKENS ?? defaults.maxTokens);
+    const contextWindow = options.contextWindow ?? (process.env.CONTEXT_WINDOW ? Number(process.env.CONTEXT_WINDOW) : defaults.contextWindow);
+    const maxInputTokens = inputAllowance(contextWindow, maxTokens, options.contextMargin ?? Number(process.env.CONTEXT_MARGIN ?? defaults.contextMargin));
+    const maxRepeatedFailures = options.maxRepeatedFailures ?? (process.env.MAX_REPEATED_FAILURES ? Number(process.env.MAX_REPEATED_FAILURES) : defaults.maxRepeatedFailures);
+    const maxToolCallsPerResponse = options.maxToolCallsPerResponse ?? (process.env.MAX_TOOL_CALLS_PER_RESPONSE ? Number(process.env.MAX_TOOL_CALLS_PER_RESPONSE) : defaults.maxToolCallsPerResponse);
+    if (maxToolCallsPerResponse !== undefined && (!Number.isSafeInteger(maxToolCallsPerResponse) || maxToolCallsPerResponse < 1)) throw new Error('maxToolCallsPerResponse must be a positive safe integer');
     this.signal = options.signal;
     this.model = options.model ?? process.env.MODEL ?? 'qwen3.5:9b';
     const createMessage = options.createMessage ?? (() => {
@@ -62,6 +82,7 @@ export class Agent {
         timeout: 120_000,
       });
       let ready: Promise<void> | undefined = options.ready;
+      let contextVerified = false;
       return async (request: Parameters<CreateMessage>[0], onFirstToken?: () => void) => {
         options.signal?.throwIfAborted();
         try { await (ready ??= (async () => {
@@ -70,6 +91,10 @@ export class Agent {
         })()); }
         catch (error) { ready = undefined; throw error; }
         options.signal?.throwIfAborted();
+        if (contextWindow !== undefined && !contextVerified) {
+          await verifyRuntimeContext(baseURL, this.model, contextWindow, fetch, options.signal);
+          contextVerified = true;
+        }
         if (!options.streaming) return client.messages.create(request, { signal: options.signal });
         const stream = client.messages.stream(request, { signal: options.signal });
         stream.once('text', () => onFirstToken?.());
@@ -88,7 +113,9 @@ export class Agent {
       strategy: parseContextStrategy(options.contextStrategy ?? process.env.CONTEXT_STRATEGY),
       compactAt: options.compactAt ?? Number(process.env.COMPACT_AT ?? 90_000),
       summaryTokens: options.summaryTokens ?? Number(process.env.SUMMARY_TOKENS ?? SUMMARY_TOKENS),
-      maxResult: options.maxResult ?? Number(process.env.MAX_RESULT ?? 12_000),
+      maxResult: options.maxResult ?? Number(process.env.MAX_RESULT ?? defaults.maxResult),
+      maxInputTokens,
+      structuredResults: profile === 'local-small',
     })];
     const guidance = features.some(feature => feature.name === 'guidance:agent.md') ? [] : [createGuidanceFeature({
       ...options.guidance,
@@ -110,10 +137,13 @@ export class Agent {
       },
     })] : [];
     const progress = features.some(feature => feature.name === 'progress:diagnosis') ? [] : [createProgressFeature()];
-    const allFeatures = [...guidance, ...skills, ...context, ...progress, ...features];
-    const system = options.system ?? CONTEXT.system;
-    const tools = options.tools ?? defaultTools;
-    const phasesEnabled = options.phases ?? process.env.PHASES === '1';
+    const loops = maxRepeatedFailures !== undefined && !features.some(feature => feature.name === 'progress:loops') ? [createLoopFeature(maxRepeatedFailures)] : [];
+    const evidence = (options.evidence ?? (process.env.EVIDENCE_LEDGER ? process.env.EVIDENCE_LEDGER === '1' : defaults.evidence)) && !features.some(feature => feature.name === 'progress:evidence') ? [createEvidenceFeature()] : [];
+    // Context reduction must account for all guidance and evidence projections.
+    const allFeatures = [...guidance, ...skills, ...progress, ...loops, ...evidence, ...features.filter(feature => !feature.name.startsWith('context:')), ...context, ...features.filter(feature => feature.name.startsWith('context:'))];
+    const system = options.system ?? [CONTEXT.system, ...(profile === 'local-small' ? [SMALL_MODEL_PROMPT] : [])].join('\n');
+    const tools = selectTools(options.tools ?? defaultTools, options.toolGroups ?? process.env.TOOL_GROUPS ?? defaults.toolGroups);
+    const phasesEnabled = options.phases ?? (process.env.PHASES !== undefined ? process.env.PHASES === '1' : defaults.phases ?? false);
     const maxPhaseSteps = options.phaseMaxSteps ?? 12;
     const maxPhaseTokens = options.phaseMaxTokens ?? 300_000;
     if (!Number.isSafeInteger(maxPhaseSteps) || maxPhaseSteps < 1 || !Number.isSafeInteger(maxPhaseTokens) || maxPhaseTokens < 1) {
@@ -127,12 +157,16 @@ export class Agent {
           ...options,
           initialMessages: undefined,
           onHistoryChange: undefined,
+          workflow: undefined,
           model: this.model,
           system: `${system}\n${PHASE}`,
           phases: false,
           tools: tools.filter(tool => tool.definition.name !== 'run_phase'),
           features: phaseFeatures(allFeatures, name),
           maxSteps: maxPhaseSteps,
+          maxTokens,
+          contextWindow,
+          toolGroups: 'all', // The parent's explicit selection is already applied above.
           maxTaskTokens: maxPhaseTokens,
           createMessage,
         });
@@ -144,6 +178,7 @@ export class Agent {
     }) : undefined;
     this.harness = new AgentHarness({
       initialMessages: options.initialMessages,
+      workflow: options.workflow,
       onHistoryChange: options.onHistoryChange,
       model: this.model,
       signal: options.signal,
@@ -151,7 +186,9 @@ export class Agent {
       system: phasesEnabled ? `${system}\n${LEAD}` : system,
       tools: phaseTool ? [...tools, phaseTool] : tools,
       features: allFeatures,
-      maxTokens: options.maxTokens,
+      maxTokens,
+      maxInputTokens,
+      maxToolCallsPerResponse,
       maxToolRounds: options.maxToolRounds,
       maxSteps: options.maxSteps,
       maxTaskTokens: options.maxTaskTokens,
