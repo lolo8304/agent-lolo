@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
 import { runTool, tools } from '../../../src/tools.ts';
 import { withCancellation } from '../../../src/features/cancellation/index.ts';
 
@@ -106,7 +107,7 @@ test('JavaScript supports ESM imports relative to the requested working director
     await writeFile(join(cwd, 'fixture.mjs'), 'export const value = 42;');
     const result = await invoke('run_javascript', { code: 'import { value } from "./fixture.mjs"; console.log(value);', cwd });
     assert.equal(result.is_error, undefined, result.content as string);
-    assert.equal(JSON.parse(result.content as string).stdout.trim(), '42');
+    assert.equal(stripVTControlCharacters(JSON.parse(result.content as string).stdout).trim(), '42');
   } finally { await rm(cwd, { recursive: true, force: true }); }
 });
 
