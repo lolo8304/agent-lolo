@@ -4,7 +4,7 @@ export type ExecutionProfile = 'standard' | 'local-small';
 export const TOOL_GROUPS = {
   inspect: ['list_files', 'read_file', 'git_status', 'git_diff'],
   edit: ['write_file', 'edit_file', 'replace_line', 'delete_file'],
-  verify: ['bash'],
+  verify: ['bash', 'run_check', 'run_python', 'run_javascript'],
   math: ['calculate'],
   git: ['git_status', 'git_diff', 'git_log', 'git_add', 'git_commit', 'git_push'],
   github: ['gh_pr_list', 'gh_pr_view', 'gh_pr_create', 'gh_issue_list', 'gh_issue_create'],
@@ -19,7 +19,7 @@ export function executionProfile(value: string = 'standard'): ExecutionProfile {
 export function profileDefaults(profile: ExecutionProfile) {
   return profile === 'local-small'
     ? { maxTokens: 2048, contextWindow: 16384, contextMargin: 1024, maxResult: 6000, maxRepeatedFailures: 3, maxToolCallsPerResponse: 1, toolGroups: 'inspect,edit,verify,math', evidence: true, phases: false }
-    : { maxTokens: 16000, contextWindow: undefined, contextMargin: 1024, maxResult: 12000, maxRepeatedFailures: undefined, maxToolCallsPerResponse: undefined, toolGroups: 'all', evidence: false, phases: undefined };
+    : { maxTokens: 16000, contextWindow: undefined, contextMargin: 1024, maxResult: 12000, maxRepeatedFailures: 3, maxToolCallsPerResponse: undefined, toolGroups: 'all', evidence: false, phases: undefined };
 }
 
 /** Tool exposure only; authorization still happens in the sequential runner. */

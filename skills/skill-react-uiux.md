@@ -4,7 +4,13 @@ triggers: uiux, ui ux, ui design, ux design, compact ui, less spacing, tabs, dee
 ---
 # Design compact, navigable React UI
 
+For a design-only review with no source or framework API to inspect, give concise prose corrections. Avoid illustrative code fragments with undefined types, invented APIs or unverified syntax; provide implementation code when the task supplies enough context to make it valid.
+
 Use this skill when creating or improving React page layouts, navigation and interaction design. Follow the product's existing visual language and component library. Default to useful density, clear hierarchy and concise copy; preserve explicit user requirements and accessibility.
+
+## Required navigation decisions
+
+When proposing page/tab navigation, explicitly explain both history operations: push for deliberate page/tab changes, replace for transient typing or canonicalization. The router must derive the selected view from the URL on initial entry, reload, Back and Forward; do not stop at saying links should exist. Preserve unrelated query parameters. These decisions belong in a design review as well as an implementation.
 
 ## Compact visual hierarchy
 
@@ -36,3 +42,13 @@ Use this skill when creating or improving React page layouts, navigation and int
 ## Verify the actual experience
 
 Inspect realistic populated, empty, loading and error states at desktop and mobile widths. Check long labels, table overflow, keyboard navigation, focus and primary actions. Verify each new page/tab URL by direct entry and reload, then navigate through multiple views and use Back and Forward to confirm the URL and rendered state agree. Verify nested-link serving and query-state restoration. Use existing interaction tests for behavior that can regress; do not claim browser verification if it was unavailable.
+
+## Keep navigation advice internally consistent
+
+Choose the existing router as the sole owner of navigable state. Derive the selected tab from its current location/search parameters and navigate through its real links/API. Do not add a local tab-state effect that calls history.replaceState: it competes with the router and can leave Back/Forward showing stale panels. Avoid mixing path, hash and query routing strategies without an actual framework requirement.
+
+Use stable, validated tab identifiers. Push a history entry when a user deliberately changes a page/tab; replace only transient edits or canonical defaults. A standalone replaceState call does not subscribe to Back/Forward. If no router exists and native history is deliberately used, implement both URL initialization and popstate synchronization with listener cleanup; do not present a write-only history effect as a complete solution.
+
+In a review without framework information, explain these invariants instead of inventing hooks or navigate signatures. Distinguish suggested verification from checks actually performed. Confirm the same selected view after direct entry, reload, Back and Forward, and preserve unrelated query parameters.
+
+Concise copy does not mean removing labels wholesale. Retain associated form labels (visible unless equivalent context truly makes them redundant) and accessible names for every control. Unfamiliar icon actions also need a discoverable explanation. Do not reduce this requirement to labels only for unfamiliar icons. Wide tables need horizontal scrolling so all columns and actions remain reachable; do not hide their overflow.

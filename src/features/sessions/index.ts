@@ -1,3 +1,6 @@
+import { taskSnapshotSchema, type TaskSnapshot } from '../task/schema.ts';
+import { TelemetryStore } from '../telemetry/store.ts';
+import type { TelemetryEvent } from '../telemetry/schema.ts';
 import { guidanceSnapshotSchema } from '../guidance/index.ts';
 import { sessionTitle, hasQuestion, hasCompletedExchange } from './presentation.ts';
 import type Anthropic from '@anthropic-ai/sdk';
@@ -10,7 +13,7 @@ import { readCredential, writePrivateFile } from '../authentication/store.ts';
 
 const uuid = z.uuid();
 const message = z.object({ role: z.enum(['user', 'assistant']), content: z.union([z.string(), z.array(z.object({ type: z.string() }).passthrough())]) });
-const record = z.object({ version: z.literal(1), id: uuid, title: z.string().trim().min(1).max(256).optional(), createdAt: z.iso.datetime(), updatedAt: z.iso.datetime(), cwd: z.string(), model: z.string(), guidance: guidanceSnapshotSchema.optional(), messages: z.array(message) });
+const record = z.object({ version: z.literal(1), id: uuid, title: z.string().trim().min(1).max(256).optional(), createdAt: z.iso.datetime(), updatedAt: z.iso.datetime(), cwd: z.string(), model: z.string(), guidance: guidanceSnapshotSchema.optional(), task: taskSnapshotSchema.optional(), messages: z.array(message) });
 export type SessionRecord = Omit<z.infer<typeof record>, 'messages'> & { messages: Anthropic.MessageParam[] };
 
 async function sessionRoot(home: string): Promise<string> {
@@ -24,7 +27,8 @@ export class Session {
   readonly data: SessionRecord;
   private readonly path: string;
   private persisted = false;
-  private constructor(data: SessionRecord, path: string) { this.data = data; this.path = path; }
+  private readonly telemetry: TelemetryStore;
+  private constructor(data: SessionRecord, path: string) { this.data = data; this.path = path; this.telemetry = new TelemetryStore(join(dirname(path), 'telemetry.jsonl')); }
 
   static async open(options: { id?: string; model: string; cwd?: string; home?: string }): Promise<Session> {
     const id = options.id === undefined ? randomUUID() : uuid.parse(options.id);
@@ -35,12 +39,18 @@ export class Session {
       if (data.id !== id) throw new Error('Session ID does not match its directory');
       const session = new Session(data, path);
       session.persisted = hasCompletedExchange(data.messages);
+      if (session.persisted) session.telemetry.enable();
       return session;
     }
     const now = new Date().toISOString();
     const session = new Session({ version: 1, id, createdAt: now, updatedAt: now, cwd: options.cwd ?? process.cwd(), model: options.model, messages: [] }, path);
     return session;
   }
+
+  setTask(task: TaskSnapshot): void { this.data.task = taskSnapshotSchema.parse(structuredClone(task)); }
+
+  recordTelemetry(event: TelemetryEvent): void { this.telemetry.record(event); }
+  flushTelemetry(): Promise<boolean> { return this.telemetry.flush(); }
 
   /** Final checkpoint; saving already begins at the first complete assistant text response. */
   async completeTurn(messages: readonly Anthropic.MessageParam[]): Promise<void> {
@@ -58,6 +68,8 @@ export class Session {
     await mkdir(dirname(this.path), { recursive: true, mode: PRIVATE_MODE });
     await restrictPermissions(dirname(this.path));
     await writePrivateFile(this.path, JSON.stringify(this.data, null, 2) + '\n');
+    this.telemetry.enable();
+    await this.telemetry.flush();
   }
 }
 

@@ -5,8 +5,9 @@ import type { ToolCommand } from '../../tools/command.ts';
 /** Explicit delete operations always ask; common shell deletion forms are conservative matches. */
 export function requiresDeleteConfirmation(call: ToolCall, command?: ToolCommand): boolean {
   if (call.name === 'delete_file' || command?.permission === 'delete') return true;
-  if (call.name !== 'bash' || !call.input || typeof call.input !== 'object') return false;
-  const text = (call.input as { command?: unknown }).command;
+  if (!['bash', 'run_check', 'run_python', 'run_javascript'].includes(call.name) || !call.input || typeof call.input !== 'object') return false;
+  const input = call.input as { command?: unknown; executable?: unknown; args?: unknown; code?: unknown };
+  const text = call.name === 'bash' ? input.command : [input.code, input.executable, ...(Array.isArray(input.args) ? input.args : [])].join(' ');
   return typeof text === 'string' && (
     /\b(?:rm|rmdir|unlink|shred|remove-item|erase|del)\b/i.test(text)
     || /\bfind\b[\s\S]*-delete\b/i.test(text)

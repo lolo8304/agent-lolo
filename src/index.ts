@@ -1,3 +1,7 @@
+import { formatTaskReport } from './features/task/index.ts';
+import { configurationProvenance, readSourceRevision } from './features/telemetry/metadata.ts';
+import { readTelemetry, summarizeTelemetry, formatTelemetryReport } from './features/telemetry/report.ts';
+import { cancellationSignal } from './features/cancellation/index.ts';
 import { preloadOllama } from './features/ollama/preload.ts';
 import { resolve } from 'node:path';
 import ansiEscapes from 'ansi-escapes';
@@ -41,6 +45,8 @@ try {
 }
 let configuredModel = process.env.MODEL ?? 'qwen3.5:9b';
 let MODEL = options.model ?? configuredModel;
+const telemetryOn = process.env.TELEMETRY !== '0';
+let modelOrigin = configurationProvenance(configuration.sources, options).model ?? 'default';
 const GUARD_RAILS = parseGuardRailsMode(options['guard-rails'] ?? process.env.GUARD_RAILS);
 // In-memory environment only: nested helpers inherit the effective run configuration.
 if (options.model !== undefined) process.env.MODEL = MODEL;
@@ -64,6 +70,13 @@ if (options.list) {
   const sessions = await listSessions();
   consoleFeature.write(sessions.length ? sessions.map(session => `- ${formatSession(session)}`).join('\n\n') : 'No saved sessions.');
   process.exit(0);
+}
+if (options.telemetry) {
+  try {
+    const data = await readTelemetry(options.telemetry, home.directory);
+    consoleFeature.write(formatTelemetryReport(summarizeTelemetry(data.events, data.invalidRecords)));
+    process.exit(0);
+  } catch { consoleFeature.error('Telemetry report could not be read.'); process.exit(1); }
 }
 if (GUARD_RAILS === 'off') consoleFeature.warning(GUARD_RAILS_OFF_WARNING);
 try { await verifyOllama(process.env.OLLAMA_BASE_URL ?? 'http://localhost:11434', MODEL); }
@@ -122,7 +135,7 @@ const guardRails = createGuardRailsFeature({
       consoleFeature.write(`Tool permission: ${call.name} (${call.id})\n\n\`\`\`json\n${JSON.stringify(call.input, null, 2)}\n\`\`\``);
       const answer = await terminal.question(call.alwaysConfirm
         ? 'Deletion requires approval: [1] allow once, [3] deny (default): '
-        : 'Allow [1] once, [2] always for this exact call this session, [3] deny this exact call this session (default): ', { signal: shutdown.signal });
+        : 'Allow [1] once, [2] always for this exact call this session, [3] deny this exact call this session (default): ', { signal: cancellationSignal() ?? shutdown.signal });
       return parseGateDecision(answer);
     } finally { await startActiveKeyboard(); }
   },
@@ -161,24 +174,33 @@ const diagnostics = createOllamaDiagnostics({
   },
   signal: shutdown.signal,
 });
-const makeAgent = (initialMessages: readonly Anthropic.MessageParam[]) => new Agent({
+const harnessSource = telemetryOn ? await readSourceRevision() : undefined;
+const makeAgent = (initialMessages: readonly Anthropic.MessageParam[]) => {
+const ownedSession = session;
+return new Agent({
+  telemetryMetadata: { settings: { guardRails: GUARD_RAILS }, provenance: { ...configurationProvenance(configuration.sources, options), model: modelOrigin }, source: harnessSource },
   initialMessages,
   ready: beginPreload(MODEL),
   signal: shutdown.signal,
   streaming: options.streaming ?? false,
-  guidance: { snapshot: session.data.guidance, onChange: snapshot => { session.data.guidance = snapshot; } },
-  onHistoryChange: messages => session.save(messages),
+  guidance: { snapshot: ownedSession.data.guidance, onChange: snapshot => { ownedSession.data.guidance = snapshot; } },
+  task: { mode: options['task-mode'] ?? 'auto' },
+  onTaskStateChange: task => ownedSession.setTask(task),
+  onHistoryChange: messages => ownedSession.save(messages),
   model: MODEL,
   phases: process.env.PHASES !== undefined ? process.env.PHASES !== '0' : process.env.EXECUTION_PROFILE !== 'local-small',
   maxPhases: Number(process.env.MAX_PHASES ?? 10),
   phaseMaxSteps: Number(process.env.PHASE_MAX_STEPS ?? 12),
   phaseMaxTokens: Number(process.env.PHASE_MAX_TOKENS ?? 300_000),
+  maxTaskMs: Number(process.env.MAX_TASK_MS ?? 300_000),
   maxSteps: Number(process.env.MAX_STEPS ?? 25),
   maxToolRounds: Number(process.env.MAX_TOOL_ROUNDS ?? 10),
   maxTaskTokens: Number(process.env.MAX_TOKENS ?? 300_000),
-  features: [guardRails, consoleFeature, diagnostics, ...(options.streaming ? [createThinkingFeature()] : [])],
+  features: [guardRails, consoleFeature, diagnostics, ...(telemetryOn ? [{ name: 'telemetry:session', onTelemetry: (event: import('./features/telemetry/schema.ts').TelemetryEvent) => ownedSession.recordTelemetry(event) }] : []), ...(options.streaming ? [createThinkingFeature()] : [])],
 });
+};
 let agent = makeAgent(initialMessages);
+const telemetryWarnings = new Set<string>();
 consoleFeature.write(`Local agent: ${MODEL}. Type /exit or press Ctrl+D / Ctrl+C to quit. Shift+Enter: newline. Option+L: sessions. Option+M / Ctrl+M: models. Option+V: verbosity.`);
 const chooseModel = async () => {
   try {
@@ -191,6 +213,7 @@ const chooseModel = async () => {
     const path = await saveDefaultModel(selected, home.directory);
     const history = agent.messages;
     MODEL = selected;
+    modelOrigin = 'model_picker';
     configuredModel = selected;
     process.env.MODEL = selected;
     session.data.model = selected;
@@ -202,33 +225,40 @@ const chooseModel = async () => {
   }
 };
 try {
+  let initialCommand = options.command;
   while (!shutdown.signal.aborted) {
     let ask: string;
     try {
-      const prompt = await sessionPrompt(terminal, stdin, async () => pickSession(await listSessions(), stdin, stdout, {
-        signal: shutdown.signal, onInterrupt: interrupt, currentId: session.data.id,
-        onDelete: async id => {
-          // Enter in the modal just granted fresh, one-time confirmation for this ID.
-          const deleted = await deleteSession(id, async () => true);
-          if (deleted && id === session.data.id) {
-            session = await Session.open({ model: configuredModel });
-            agent = makeAgent([]);
-          }
-          return deleted;
-        },
-      }), shutdown.signal, chooseModel, { get: () => verbosity, toggle: () => { verbosity = (verbosity + 1) % 3; } });
-      if (prompt.exit) { if (prompt.interrupted) interrupt(); break; }
-      if (prompt.session) {
-        session = await Session.open({ id: prompt.session, model: configuredModel });
-        const history = recoverHistory(session.data.messages);
-        await session.save(history);
-        agent = makeAgent(history);
-        consoleFeature.write(`Session: ${session.data.id} (resumed)`);
-        if (session.data.cwd !== process.cwd()) consoleFeature.warning(`Session originated in ${session.data.cwd}. Tools now operate in ${process.cwd()}.`);
-        continue;
+      if (initialCommand !== undefined) {
+        ask = initialCommand.trim();
+        initialCommand = undefined;
+        consoleFeature.echoPrompt(ask);
+      } else {
+        const prompt = await sessionPrompt(terminal, stdin, async () => pickSession(await listSessions(), stdin, stdout, {
+          signal: shutdown.signal, onInterrupt: interrupt, currentId: session.data.id,
+          onDelete: async id => {
+            // Enter in the modal just granted fresh, one-time confirmation for this ID.
+            const deleted = await deleteSession(id, async () => true);
+            if (deleted && id === session.data.id) {
+              session = await Session.open({ model: configuredModel });
+              agent = makeAgent([]);
+            }
+            return deleted;
+          },
+        }), shutdown.signal, chooseModel, { get: () => verbosity, toggle: () => { verbosity = (verbosity + 1) % 3; } });
+        if (prompt.exit) { if (prompt.interrupted) interrupt(); break; }
+        if (prompt.session) {
+          session = await Session.open({ id: prompt.session, model: configuredModel });
+          const history = recoverHistory(session.data.messages);
+          await session.save(history);
+          agent = makeAgent(history);
+          consoleFeature.write(`Session: ${session.data.id} (resumed)`);
+          if (session.data.cwd !== process.cwd()) consoleFeature.warning(`Session originated in ${session.data.cwd}. Tools now operate in ${process.cwd()}.`);
+          continue;
+        }
+        ask = (prompt.line ?? '').trim();
+        if (prompt.expandedPaste && ask) consoleFeature.echoPrompt(ask);
       }
-      ask = (prompt.line ?? '').trim();
-      if (prompt.expandedPaste && ask) consoleFeature.echoPrompt(ask);
     } catch (error) {
       if (shutdown.signal.aborted || (error as NodeJS.ErrnoException).code === 'ERR_USE_AFTER_CLOSE') break;
       consoleFeature.error(error instanceof Error ? error.message : String(error));
@@ -243,7 +273,13 @@ try {
       await session.completeTurn(agent.messages);
     } catch (error) {
       if (shutdown.signal.aborted) break;
+      if (agent.task?.state === 'blocked') consoleFeature.error(formatTaskReport(agent.task));
       consoleFeature.error(error instanceof Error ? error.message : String(error));
+    } finally {
+      if (telemetryOn && !await session.flushTelemetry() && !telemetryWarnings.has(session.data.id)) {
+        telemetryWarnings.add(session.data.id);
+        consoleFeature.warning('telemetry> recording unavailable; conversation checkpoints are retained.');
+      }
     }
   }
 } finally {

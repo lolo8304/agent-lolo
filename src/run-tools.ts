@@ -1,3 +1,6 @@
+import { toolOutcome } from './features/progress/evidence.ts';
+import { traceSpan } from './features/telemetry/index.ts';
+import { abortable } from './features/cancellation/index.ts';
 import type Anthropic from '@anthropic-ai/sdk';
 import { requiresDeleteConfirmation, withDeletionApproval } from './features/guard-rails/deletion.ts';
 import { inspectFileAccess, withFileAccess } from './features/file-access/index.ts';
@@ -12,6 +15,7 @@ export interface RunToolsOptions {
   features?: readonly HarnessFeature[];
   executionAllowed?: boolean;
   blockedReason?: string;
+  scopeReason?(call: ToolCall): string | undefined;
   context?: ToolExecutionContext;
   maxToolCalls?: number;
   /** Persist the completed prefix before starting the next sequential tool. */
@@ -45,6 +49,12 @@ export async function runTools(
       await options.onResults?.(results);
       continue;
     }
+    const scopeReason = options.scopeReason?.(call);
+    if (scopeReason) {
+      results.push(failure(scopeReason));
+      await options.onResults?.(results);
+      continue;
+    }
     let result: Anthropic.ToolResultBlockParam;
     try {
       const inspected: ToolCall = { ...call, fileAccess: await inspectFileAccess(call.input, call.name) };
@@ -52,7 +62,7 @@ export async function runTools(
       const approvedFiles = new Set<string>();
       let allowed = !requiresDeleteConfirmation(inspected, factory.find(call.name)) || features.some(feature => feature.name === 'guard-rails');
       for (const feature of features) {
-        if (feature.authorizeTool && !await feature.authorizeTool(inspected, factory.find(call.name))) {
+        if (feature.authorizeTool && !await traceSpan('approval', { tool: call.name, approvalKind: 'policy' }, () => abortable(Promise.resolve(feature.authorizeTool!(inspected, factory.find(call.name))), options.signal))) {
           allowed = false;
           break;
         }
@@ -68,10 +78,10 @@ export async function runTools(
           const key = `${access.path}:${access.reason}`;
           if (approvedFiles.has(key)) return true;
           if (!fileGuards.length) return process.env.GUARD_RAILS === 'off';
-          for (const feature of fileGuards) if (!await feature.authorizeFile!(access, inspected)) return false;
+          for (const feature of fileGuards) if (!await traceSpan('approval', { tool: call.name, approvalKind: 'policy' }, () => abortable(Promise.resolve(feature.authorizeFile!(access, inspected)), options.signal))) return false;
           approvedFiles.add(key);
           return true;
-        }, () => withDeletionApproval(requiresDeleteConfirmation(inspected, factory.find(call.name)), () => { options.signal?.throwIfAborted(); return runTool(call, factory, options.context); }));
+        }, () => withDeletionApproval(requiresDeleteConfirmation(inspected, factory.find(call.name)), () => { options.signal?.throwIfAborted(); return traceSpan('tool', { tool: call.name }, async span => { const result = await runTool(call, factory, options.context); span.set({ result: toolOutcome(result) }); return result; }); }));
       } else {
         result = failure('Tool execution denied by guard rails. Do not retry without user permission.');
       }

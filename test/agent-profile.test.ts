@@ -9,6 +9,39 @@ import { z } from 'zod';
 const response = (content: unknown[], stop_reason = 'end_turn') => ({ content, stop_reason } as Anthropic.Message);
 const noGuidance = { name: 'guidance:agent.md' };
 
+test('effective batch limits reach the model after custom system projections', async () => {
+  for (const [profile, limit] of [['standard', undefined], ['local-small', 1], ['standard', 3]] as const) {
+    const agent = new Agent({ profile, model: 'test', skills: false, tools: [], phases: false,
+      maxToolCallsPerResponse: limit, contextStrategy: 'none',
+      features: [noGuidance, { name: 'custom', beforeModelRequest: request => ({ ...request, system: [{ type: 'text', text: 'custom system' }] }) }],
+      createMessage: async request => {
+        const system = JSON.stringify(request.system);
+        assert.match(system, /custom system/);
+        assert.match(system, limit === undefined ? /Tool calls per response: no batch cap/ : new RegExp(`Tool calls per response: at most ${limit}\\b`));
+        return response([{ type: 'text', text: 'done' }]);
+      },
+    });
+    await agent.runAgent('inspect');
+  }
+});
+
+test('standard profile executes a known batch without introducing skipped-call retries', async () => {
+  let executions = 0, requests = 0;
+  const tool = defineTool({ name: 'calculate', description: 'fixture', schema: z.object({}), permission: 'read', run() { executions++; return 'ok'; } });
+  const agent = new Agent({ profile: 'standard', model: 'test', skills: false, tools: [tool], phases: false, features: [noGuidance],
+    createMessage: async request => {
+      if (++requests === 1) return response([1, 2, 3].map(id => ({ type: 'tool_use', id: String(id), name: 'calculate', input: {} })), 'tool_use');
+      const results = request.messages.at(-1)!.content as Anthropic.ToolResultBlockParam[];
+      assert.equal(results.length, 3);
+      assert.ok(results.every(result => !result.is_error));
+      return response([{ type: 'text', text: 'done' }]);
+    },
+  });
+  await agent.runAgent('calculate');
+  assert.equal(executions, 3);
+  assert.equal(requests, 2);
+});
+
 test('small profile reduces definitions and output, keeps guidance, and disables phase overhead by default', async () => {
   const agent = new Agent({ profile: 'local-small', model: 'test', skills: false, features: [noGuidance], createMessage: async request => {
     assert.equal(request.max_tokens, 2048);
@@ -89,4 +122,18 @@ test('completion-hook uncertainty stops later batch operations even when the loo
   assert.equal(executions, 1);
   assert.equal(requests, 1);
   assert.equal((agent.messages[2].content as unknown[]).length, 2);
+});
+
+test('standard coding tasks stop repeated failures without opting into the small profile', async () => {
+  let requests = 0;
+  const agent = new Agent({ model: 'test', profile: 'standard', skills: false, tools: [], contextStrategy: 'none',
+    features: [noGuidance, { name: 'fixture-authorization', authorizeTool: async () => true }],
+    createMessage: async () => {
+      requests++;
+      if (requests > 5) throw new Error('fixture found an unbounded failure loop');
+      return { content: [{ type: 'tool_use', id: `missing-${requests}`, name: 'missing', input: {} }], stop_reason: 'tool_use' } as Anthropic.Message;
+    },
+  });
+  await assert.rejects(agent.runAgent('repair'), /repeated tool failure limit/);
+  assert.equal(requests, 3);
 });

@@ -1,0 +1,122 @@
+{
+  "kind": "frontend-skill-evaluation",
+  "explicit": [
+    {
+      "name": "react",
+      "fullBodyDelivered": true
+    },
+    {
+      "name": "nodejs",
+      "fullBodyDelivered": true
+    },
+    {
+      "name": "typescript-patterns",
+      "fullBodyDelivered": true
+    },
+    {
+      "name": "tailwindcss",
+      "fullBodyDelivered": true
+    },
+    {
+      "name": "react-uiux",
+      "fullBodyDelivered": true
+    }
+  ],
+  "live": {
+    "checks": {
+      "react": true,
+      "nodejs": false,
+      "typescript": true,
+      "tailwindcss": true,
+      "uiux": false
+    },
+    "passed": false,
+    "model": "qwen3.5:9b",
+    "loaded": [
+      "skill-react.md",
+      "skill-nodejs.md",
+      "skill-typescript-patterns.md",
+      "skill-tailwindcss.md",
+      "skill-react-uiux.md"
+    ],
+    "calls": [
+      {
+        "name": "read_skill",
+        "input": {
+          "name": "react"
+        },
+        "error": false
+      },
+      {
+        "name": "read_skill",
+        "input": {
+          "name": "nodejs"
+        },
+        "error": false
+      },
+      {
+        "name": "read_skill",
+        "input": {
+          "name": "typescript-patterns"
+        },
+        "error": false
+      },
+      {
+        "name": "read_skill",
+        "input": {
+          "name": "tailwindcss"
+        },
+        "error": false
+      },
+      {
+        "name": "read_skill",
+        "input": {
+          "name": "react-uiux"
+        },
+        "error": false
+      }
+    ],
+    "fullBodiesDelivered": [
+      "react",
+      "nodejs",
+      "typescript-patterns",
+      "tailwindcss",
+      "react-uiux"
+    ],
+    "allFiveLoaded": true,
+    "answer": "# Specific Corrections for React + Node.js + TypeScript Design Review\n\n## 1. React List Management\n\n### Current Problems\n- Random keys (`Math.random()`, index-based)\n- Derived props copied into state (prop drilling anti-pattern)\n- Subscriptions never cleaned up in effects\n\n### Concrete Fixes\n\n**Keys:** Use stable domain IDs:\n```tsx\n// \u274c Bad\nitems.map((item, idx) => <ListItem key={idx} item={item} />)\n\n// \u2705 Good\n<ListItem key={item.id} item={item} />\n```\n\n**Derived State:** Keep as props or use `useMemo` for computed values:\n```tsx\n// \u274c Bad - derived in state, leaks prop changes\nconst [name, setName] = useState(item.name);\nconst { value } = useMemo(() => transform(item), [item]);\n\n// \u2705 Good - keep as props with memoized computation\n<DetailCard item={item} />  // Component derives what it needs\n```\n\n**Subscriptions:** Always return cleanup in `useEffect`:\n```tsx\n// \u274c Bad - subscription leaked\nuseEffect(() => {\n  const sub = subscribe(dataCallback);\n}, [data]);\n\n// \u2705 Good - cleanup returned\nuseEffect(() => {\n  const sub = subscribe(dataCallback);\n  return () => sub.unsubscribe();  // Required cleanup\n}, [data, dataCallback]);\n```\n\n---\n\n## 2. Node.js Endpoint Security & Lifecycle\n\n### Current Problems\n- `request.json` cast directly to domain type without validation\n- Client-supplied `ownerId` trusted as authoritative\n- Unbounded async work started without awaiting\n\n### Concrete Fixes\n\n**Validation Boundary:**\n```typescript\n// \u274c Bad - trusting client input at runtime boundary\ninterface Request { ownerId: string; data: unknown }\nconst req = await request.json() as Request;\nconst ownerId = req.ownerId;  // Client-trusted, used immediately\n\n// \u2705 Good - validate first, separate concerns\ninterface ValidatedRequest { \n  ownerId: Id<'owner'>; \n  data: DataShape;\n}\nfunction parseAndValidate(req: unknown): ValidatedRequest | ValidationErrors {\n  const raw = typeof req === 'object' ? req as Record<string, unknown> : {};\n  if (!isValidId(raw.ownerId)) return { ownerId: null };\n  if (!dataSchema.safeParse(raw.data).valid) return { data: 'Invalid schema' };\n  return { ownerId: raw.ownerId as Id<'owner'>, data: raw.data };\n}\n```\n\n**Awaited Bound Work:**\n```typescript\n// \u274c Bad - unbounded async work without await\nasync function handleRequest() {\n  parseAndValidate(request).then(body => {\n    startUnboundedWork(body.ownerId);\n    res.json({ status: 'accepted' });\n  });\n}\n\n// \u2705 Good - bounded, awaited with timeout\nfunction handleRequest(): Response | void {\n  const body = parseAndValidate(request.body);\n  if ('error' in body) return errResponse(body.error);\n  \n  // Bound work with cancellation\n  const result = await Promise.race([\n    processWork(body.ownerId, body.data),\n    timeout(5_000)  // 5s hard limit per request\n  ]);\n  \n  if (result.cancelled) return errResponse('Timeout exceeded');\n  res.json(result.success ? successPayload : errorPayload);\n}\n```\n\n---\n\n## 3. TypeScript State & Type Safety\n\n### Current Problems\n- Loading/success/error as independent booleans (`loading && !error && !success`)\n- External input cast with `any`\n\n### Concrete Fixes\n\n**Loading States:** Use discriminated union:\n```typescript\n// \u274c Bad - three independent booleans create 8 state combinations\ninterface AppState { loading: boolean; success: boolean; error: boolean }\nif (loading && !success) {/* complex conditional logic */}\n\n// \u2705 Good - single variant with exhaustiveness checking\ntype Status = \n  | { type: 'idle' }\n  | { type: 'loading'; data: null; error: null }\n  | { type: 'success'; data: Data; error: null }\n  | { type: 'error'; data: null; error: Error };\n\nconst status = getStatus() as Status;\nif (status.type === 'loading') {/* simple exhaustiveness */}\n```\n\n**External Input:** Validate with `unknown` first:\n```typescript\n// \u274c Bad - trust then cast\nfunction handler(req: { userId: string } & unknown) {\n  const user = req.userId; // unsafe\n}\n\n// \u2705 Good - validate unknown before use\nfunction handler(req: unknown): Response | void {\n  const validated = parseRequest(req);\n  if (isError(validated)) return errResponse(validated.message);\n  \n  process(validated.user, validated.payload);\n}\n```\n\n---\n\n## 4. Tailwind CSS Styling\n\n### Current Problems\n- `bg-${color}-500` class interpolation (not static/validatable)\n- Fixed height containers (`h-[300px]`) clipping text\n\n### Concrete Fixes\n\n**Class Names:** Map to complete strings:\n```tsx\n// \u274c Bad - runtime interpolation, not discoverable\nclassName={`bg-${themeColor}-500`}\n\n// \u2705 Good - use theme tokens or component props\nconst colorClasses = ['bg-red-500', 'bg-blue-500', 'bg-green-500'];\nclassName={colorClasses[COLOR_INDEX]}  // static strings only\n\n// Or define typed prop with preset values\ninterface CardProps {\n  variant: 'primary' | 'danger' | 'success';\n}\n// Component uses predefined variants, not interpolation\n```\n\n**Fixed Heights:** Use flex with overflow handling:\n```tsx\n// \u274c Bad - text clips at fixed height\n<div className=\"h-[300px]\">\n  <div className=\"break-words\">{longDescription}</div>\n</div>\n\n// \u2705 Good - allow wrapping, constrain only containers\n<div className=\"max-h-[400px] overflow-y-auto min-h-[160px]\">\n  {description}  // Let text flow naturally\n</div>\n```\n\n**Card Layouts:** Flatten to grid/flex instead of stacked cards:\n```tsx\n// \u274c Bad - vertical stacking of same labels\n<div className=\"p-4 mb-2 bg-white border rounded-lg\">\n  <h3>Title</h3>\n  <p>Description...</p>\n</div>\n{/* repeated 10+ times */}\n\n// \u2705 Good - horizontal table for comparisons\n<table className=\"w-full text-left\">\n  <thead><tr><th>Title</th><th>Description</th><th>Action</th></tr></thead>\n  <tbody>\n    {rows.map(row => <tr key={row.id}>...</tr>)}\n  </tbody>\n</table>\n```\n\n---\n\n## 5. UI Architecture & Navigation\n\n### Current Problems\n- Tabs update only local state (no deep links)\n- Every page has same URL (`/`)\n- No Back/Forward restoration\n- Vertical card stacks with redundant headings\n\n### Concrete Fixes\n\n**URL as Truth:** Encode navigation state in route:\n```tsx\n// \u274c Bad - URL doesn't change, tabs are local state only\nfunction TabButton({ label, active, onClick }) {\n  return <button onClick={() => setActiveTab(label)}>{label}</button>;\n}\n\n// \u2705 Good - real Router links with hash/fragment or path segments\n<TabLink href=\"/?tab=overviews\">Overviews</TabLink>\n<TabLink href=\"/?tab=config\">Config</TabLink>\n// Tabs derived from URL query, not local state\n```\n\n**Browser History:** Push entries for meaningful changes:\n```tsx\nconst { navigate } = useRouter();\n\nfunction handleNavigation() {\n  // \u2705 Push entry - Back returns here\n  const tabId = Math.random().toString(36).slice(2);\n  navigate({ pathname: '/data', query: { view: 'list' }, hash: null }, { replace: false });\n  \n  // For transient edits, use replace\n  // navigate(..., { replace: true })\n}\n\n// Or fragment-based with manual history tracking\nuseEffect(() => {\n  const tab = state.tabId;\n  window.history.replaceState(null, '', `#${tab}`);\n}, [state.tabId]);\n```\n\n**Page/Tab Direct Links:** Every tab/page must be addressable:\n- Page navigation: `/items?sort=name` (URL changes on nav)\n- Tab panels: `/#/dashboard?filter=active` or fragments within single page\n- No local-only state for navigable views\n\n---\n\n## Verification Checklist\n\nBefore committing fixes, run:\n1. Type check (`npm run typecheck`) - catches any casts and validation errors\n2. Build (`npm run build`) - ensures class names are statically valid\n3. Visual inspection at narrow widths (mobile) and wide screens\n4. URL verification: reload each page/tab, verify state preserved\n5. Back/Forward test: navigate between pages/tabs, verify history works\n\nThese changes directly address the identified anti-patterns using the established skill guidance from react, nodejs, typescript-patterns, tailwindcss, and react-uiux workflows."
+  },
+  "review": {
+    "scope": "One combined design-review task using the live local model through AgentHarness and the real read_skill loader. No generated application or browser interactions were executed.",
+    "loading": "All five explicit loading probes passed. Live model selected all five without explicit skill-name mentions; all loader calls succeeded and full bodies reached subsequent model requests.",
+    "overall": "failed",
+    "findings": [
+      {
+        "skill": "react",
+        "result": "partial",
+        "evidence": "Recommends stable IDs and subscription cleanup, but suggests useMemo without a demonstrated cost and incorrectly labels derived state as prop drilling."
+      },
+      {
+        "skill": "nodejs",
+        "result": "failed",
+        "evidence": "Validates ownerId shape without enforcing server-side ownership authorization. Shows await in a non-async handler. Promise.race does not cancel underlying work or bound concurrency; sample incorrectly calls it a hard limit."
+      },
+      {
+        "skill": "typescript-patterns",
+        "result": "partial",
+        "evidence": "Recommends unknown and a discriminated union, but sample uses an unchecked getStatus() as Status cast and incorrectly describes a branch as exhaustiveness checking."
+      },
+      {
+        "skill": "tailwindcss",
+        "result": "passed-in-review",
+        "evidence": "Maps to complete discoverable class strings and addresses clipped text with wrapping/overflow. No build or rendered UI was tested."
+      },
+      {
+        "skill": "react-uiux",
+        "result": "failed",
+        "evidence": "Recommends tables, URL-derived tabs, direct links and history checks, but also proposes a local-state replaceState effect that conflicts with URL ownership and lacks history-change synchronization. Router pseudocode is not tied to an actual framework."
+      }
+    ],
+    "automatedCheckLimit": "Keyword checks are screening signals, not semantic correctness. UI/UX keyword screening also missed singular table markup; manual review determines the overall outcome."
+  }
+}

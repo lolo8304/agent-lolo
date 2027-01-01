@@ -6,7 +6,7 @@ import calculate from '../../src/tools/math/calculate.command.ts';
 test('discovers command modules and finds tools by name', async () => {
   const factory = await ToolFactory.discover();
   assert.deepEqual(factory.commands.map(command => command.definition.name).sort(),
-    ['bash', 'calculate', 'delete_file', 'edit_file', 'gh_issue_create', 'gh_issue_list', 'gh_pr_create', 'gh_pr_list', 'gh_pr_view', 'git_add', 'git_commit', 'git_diff', 'git_log', 'git_push', 'git_status', 'k8s_apply', 'k8s_context', 'k8s_delete', 'k8s_describe', 'k8s_get', 'k8s_logs', 'list_files', 'read_file', 'replace_line', 'write_file']);
+    ['bash', 'calculate', 'delete_file', 'edit_file', 'gh_issue_create', 'gh_issue_list', 'gh_pr_create', 'gh_pr_list', 'gh_pr_view', 'git_add', 'git_commit', 'git_diff', 'git_log', 'git_push', 'git_status', 'k8s_apply', 'k8s_context', 'k8s_delete', 'k8s_describe', 'k8s_get', 'k8s_logs', 'list_files', 'read_file', 'replace_line', 'run_check', 'run_javascript', 'run_python', 'write_file']);
   assert.equal(factory.find('calculate'), calculate);
   assert.equal(factory.find('unknown'), undefined);
 });

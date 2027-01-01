@@ -26,3 +26,9 @@ test('request allowance reserves response space and margin independently of task
     assert.throws(() => inputAllowance(values[0], values[1], values[2]));
   }
 });
+
+test('script runners are available through the verify group in the small profile', () => {
+  const selected = selectTools(tools, profileDefaults('local-small').toolGroups).map(tool => tool.definition.name);
+  assert.ok(selected.includes('run_python'));
+  assert.ok(selected.includes('run_javascript'));
+});

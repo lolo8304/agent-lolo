@@ -1,13 +1,7 @@
-import type { HarnessFeature, ToolCall } from '../feature.ts';
+import type { HarnessFeature } from '../feature.ts';
+import { operationFingerprint } from './operation.ts';
 
 const ADVICE = 'Repeated tool failure: the same operation has failed more than once. Before another repair, inspect the current files and first meaningful diagnostic, state one hypothesis and test the smallest supported change. Do not create another test/configuration variant or weaken checks to hide the failure. A successful edit is not evidence that the failed check passes. Respect authorization denials and unknown execution outcomes; this advisory grants no permission and changes no budget.';
-
-function operation(call: ToolCall): string {
-  // Execution deadlines and tool IDs do not distinguish a new diagnostic hypothesis.
-  const input = call.input as Record<string, unknown> | null;
-  return JSON.stringify([call.name, call.name === 'bash' && input
-    ? [input.cwd, input.command] : input]);
-}
 
 function bootstrapHints(path: string, content: string): string[] {
   const hints: string[] = [];
@@ -35,7 +29,7 @@ export function createProgressFeature(): HarnessFeature {
     name: 'progress:diagnosis',
     fork: () => createProgressFeature(),
     onToolEnd(call, result) {
-      const key = operation(call);
+      const key = operationFingerprint(call);
       if (!result.is_error) {
         failures.delete(key); pending.delete(key);
         if (bootstrap && call.input && typeof call.input === 'object' && 'path' in call.input && typeof call.input.path === 'string') {

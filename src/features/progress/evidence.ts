@@ -9,7 +9,7 @@ export function toolOutcome(result: Anthropic.ToolResultBlockParam): Fact['outco
   const text = typeof result.content === 'string' ? result.content : '';
   if (/^(?:Tool completion hook failed \(tool may already have executed\)|Execution outcome is unknown|Session interrupted before a result was saved\. Execution outcome is unknown)/i.test(text)) return 'unknown';
   if (/^Tool execution denied by guard rails/i.test(text)) return 'denied';
-  if (/^(?:Agent interrupted before tool execution|Tool (?:batch|round) limit reached|(?:task token|model step|repeated tool failure) limit reached|tool outcome is unknown; inspect|Workflow is complete; further tool execution is blocked)/i.test(text)) return 'not-executed';
+  if (/^(?:Task scope blocks|Agent interrupted before tool execution|Tool (?:batch|round) limit reached|(?:task token|model step|repeated tool failure|repair attempt) limit reached|tool outcome is unknown; inspect|Workflow is complete; further tool execution is blocked)/i.test(text)) return 'not-executed';
   return 'failed';
 }
 
@@ -23,7 +23,7 @@ export function createEvidenceFeature(): HarnessFeature {
     const text = typeof result.content === 'string' ? result.content : '';
     const outcome = toolOutcome(result);
     const fact: Fact = { id: call.id.slice(0, 80), tool: call.name.slice(0, 80), outcome };
-    if (call.name === 'bash') {
+    if (['bash', 'run_check', 'run_python', 'run_javascript'].includes(call.name)) {
       try {
         const parsed = JSON.parse(text);
         if (Number.isSafeInteger(parsed.exitCode)) fact.exitCode = parsed.exitCode;

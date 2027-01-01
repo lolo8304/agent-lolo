@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { telemetry, traceSpan } from '../telemetry/index.ts';
 import { readdir } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -96,10 +98,11 @@ export function createSkillsFeature(options: SkillsOptions = {}): HarnessFeature
   let chosen = new Map<string, Skill>();
   let included = new Map<string, string>();
   let notify: NotifyContextAdded | undefined;
-  const include = async (skill: Skill) => {
+  const include = async (skill: Skill, selection: 'explicit' | 'model_selected' = 'model_selected') => {
     const content = JSON.stringify([skill.description, skill.body]);
     const previous = included.get(skill.path);
     if (content !== previous) await notify?.({ kind: 'skill', path: skill.path, change: previous === undefined ? 'added' : 'updated' });
+    telemetry('skill', () => ({ skill: skill.name, hash: createHash('sha256').update(content).digest('hex'), selection }));
     included.set(skill.path, content);
     chosen.set(skill.name, skill);
   };
@@ -120,6 +123,7 @@ export function createSkillsFeature(options: SkillsOptions = {}): HarnessFeature
     tools: [loader],
     fork: () => createSkillsFeature(options),
     async beforeModelRequest(request: ModelRequest, _callModel, notifyContextAdded) {
+      return traceSpan('skills', {}, async () => {
       const index = request.messages.findLastIndex(message => message.role === 'user' &&
         (typeof message.content === 'string' || !message.content.some(block => block.type === 'tool_result')));
       if (index < 0) return request;
@@ -130,6 +134,7 @@ export function createSkillsFeature(options: SkillsOptions = {}): HarnessFeature
         const text = (typeof turn.content === 'string' ? turn.content : turn.content
           .flatMap(block => block.type === 'text' && 'text' in block ? [block.text] : []).join('\n')).normalize('NFC').toLowerCase();
         available = await withFileAccess(options.authorize ?? (async () => process.env.GUARD_RAILS === 'off'), () => catalog(directory));
+        telemetry('catalog', { count: available.length });
         chosen = new Map();
         const previous = included;
         included = new Map();
@@ -137,7 +142,7 @@ export function createSkillsFeature(options: SkillsOptions = {}): HarnessFeature
           if (!matches(text, `skill-${skill.name}.md`) && !matches(text, `$${skill.name}`)) continue;
           const prior = previous.get(skill.path);
           if (prior !== undefined) included.set(skill.path, prior);
-          await include(skill);
+          await include(skill, 'explicit');
         }
         lastTurn = turn;
       }
@@ -157,6 +162,7 @@ export function createSkillsFeature(options: SkillsOptions = {}): HarnessFeature
         ? `${turn.content}\n\n${guidance}`
         : [...turn.content, { type: 'text', text: guidance }] };
       return { ...request, messages };
+      });
     },
   };
 }

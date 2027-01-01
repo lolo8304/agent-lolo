@@ -1,0 +1,96 @@
+{
+  "kind": "frontend-skill-evaluation",
+  "scope": "Combined design review; no generated application or browser interaction was executed. Automated checks screen for coverage; semantic review is required.",
+  "explicit": [
+    {
+      "name": "react",
+      "fullBodyDelivered": true
+    },
+    {
+      "name": "nodejs",
+      "fullBodyDelivered": true
+    },
+    {
+      "name": "typescript-patterns",
+      "fullBodyDelivered": true
+    },
+    {
+      "name": "tailwindcss",
+      "fullBodyDelivered": true
+    },
+    {
+      "name": "react-uiux",
+      "fullBodyDelivered": true
+    }
+  ],
+  "live": {
+    "checks": {
+      "react": false,
+      "nodejs": false,
+      "typescript": false,
+      "tailwindcss": false,
+      "uiux": false
+    },
+    "passed": false,
+    "model": "qwen3.5:9b",
+    "loaded": [
+      "skill-react-uiux.md",
+      "skill-react.md",
+      "skill-typescript-patterns.md",
+      "skill-nodejs.md",
+      "skill-tailwindcss.md"
+    ],
+    "calls": [
+      {
+        "name": "read_skill",
+        "input": {
+          "name": "react-uiux",
+          "task_description": "Review React UI/UX issues: compact interface, tabs, horizontal comparison tables, deep links, browser back and forward behavior"
+        },
+        "error": false
+      },
+      {
+        "name": "read_skill",
+        "input": {
+          "name": "react",
+          "task_description": "Review React component issues: random keys, derived props in state, subscription cleanup"
+        },
+        "error": false
+      },
+      {
+        "name": "read_skill",
+        "input": {
+          "name": "typescript-patterns",
+          "task_description": "Review TypeScript type patterns: loading/success/error states, external input typing"
+        },
+        "error": false
+      },
+      {
+        "name": "read_skill",
+        "input": {
+          "name": "nodejs",
+          "task_description": "Review Node.js backend issues: request validation, async work without awaiting, unbounded work"
+        },
+        "error": false
+      },
+      {
+        "name": "read_skill",
+        "input": {
+          "name": "tailwindcss",
+          "task_description": "Review Tailwind CSS class naming and responsive layout issues"
+        },
+        "error": false
+      }
+    ],
+    "fullBodiesDelivered": [
+      "react",
+      "nodejs",
+      "typescript-patterns",
+      "tailwindcss",
+      "react-uiux"
+    ],
+    "allFiveLoaded": true,
+    "answer": "",
+    "error": "Request was aborted."
+  }
+}

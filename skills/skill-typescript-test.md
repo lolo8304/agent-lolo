@@ -1,10 +1,26 @@
 ---
 description: Test TypeScript code from the command line with sequential commands and evidence of results.
-triggers: test, tests, testing, verify, regression, coverage, npm test
+triggers: test, tests, testing, verify, regression, coverage, npm test, jest, ts-jest
 ---
 # Test TypeScript code sequentially
 
-Inspect package.json and existing test/ files to identify the test runner, required environment and focused test command. Tests should mirror src/ under test/ and use synthetic fixtures, isolated state and fake remote providers where applicable. Never read real credentials or mutate real repositories or clusters merely to test code.
+Inspect package.json, the lockfile and existing test files (including test/, __tests__/ and colocated tests) to identify the test runner, required environment and focused test command. Preserve the existing test layout; for a new layout, mirror src/ under test/. Use synthetic fixtures, isolated state and fake remote providers where applicable. Never read real credentials or mutate real repositories or clusters merely to test code.
+
+## Diagnose before changing the test setup
+
+For a verification-only or diagnosis-only request, run existing checks and report findings without editing the target project. If the requested fix belongs to a harness or skill, change that workflow rather than repairing the application used as evidence. Preserve pre-existing work. Separate failures into runner/configuration loading, test syntax or type errors, assertion failures and application runtime failures; zero executed tests is a blocked run, not an application test result.
+
+Before editing a test script, read its current value, package module mode, all referenced runner/transformer configs and setup files, and the first complete error. Confirm whether the config path is actually wrong. Re-run after one supported change and follow the new error to its source; do not repeatedly rename configs or stack presets to guess past a failure.
+
+## Jest with TypeScript and React
+
+- In a package with type: module, a config using module.exports needs a CommonJS extension such as .cjs, or conversion to a supported ESM export. Inspect both Jest and Babel configs: renaming only Jest does not fix a CommonJS babel.config.js. Preserve the package's module mode.
+- Use one coherent transformation path for TS/TSX. For ts-jest, inspect the effective transform and test compiler options for the intended ESM or CommonJS runtime and JSX mode. A broad explicit babel-jest transform can override a ts-jest preset. For Babel, TypeScript and React presets strip types/transform JSX but also need module output compatible with the chosen Jest runtime. Do not add Babel when the existing TypeScript transformer suffices.
+- Check installed runner, transformer and jsdom-environment peer compatibility before dependency changes; avoid installing independent latest versions. Use jsdom for browser components and load jest-dom through setupFilesAfterEnv. Check transform regex escaping, discovery patterns and aliases against actual file paths. Map style imports only when used and ensure any mapper dependency exists.
+- A parser error at an as assertion is not automatically a transformer bug. Inspect the actual line: a semicolon inside an object literal is invalid TypeScript even with the correct transform. Report or fix that test syntax only within the authorized scope. A transpiling run also does not prove type correctness; run the repository's type check separately, including TSX and test inputs where applicable. Do not disable diagnostics, exclude failing tests or use forceExit to manufacture a pass.
+- Once suites execute, investigate runtime and assertion failures independently of config. Check constructor state initialization, receiver-bound browser methods, timer ownership and mock restoration. Do not change application behavior to satisfy an assertion without checking the intended contract and test preconditions.
+
+## Execute and verify
 
 For projects that compile tests into .test-dist, add a pretest script to clear stale compiled tests before compilation. Use the existing package manager and align the fixed cleanup path with the test tsconfig outDir. For an npm emitting project, an illustrative scripts block is:
 
@@ -19,11 +35,9 @@ With npm lifecycle hooks enabled, npm test runs pretest before compiling and run
 
 Keep all test dependencies in ES module import statements at the top of the file, before fixtures and test declarations. Use import type for types and consolidate duplicate imports. Do not put imports in test callbacks or use require()/dynamic import() merely to hide dependencies inside tests; inject a collaborator or mock its boundary instead. Preserve required module initialization and side-effect order when moving existing imports.
 
-Use command-line tools. Always launch TypeScript test commands as managed background tasks with stdout and stderr piped into captured output. Run only one validation command at a time: supervise it until completion or its deadline, inspect the exit status and output, then start the next. Background execution does not mean parallel validation or ignoring failures. If the runner supports a serial execution option, use the existing project convention or its documented fixed option when serial test execution is requested.
+Use `run_check` for tests, type checks and builds. Supply the executable, literal argument array, explicit working directory and a stable verification target. It captures stdout/stderr and actual exit status, supervises one command at a time, and enforces a maximum 20-second timeout. Inspect the result before starting another check. `passed` means successful command completion; verify test discovery and the final runner summary separately.
 
-Enforce a 20-second maximum runtime from process launch. If the test is still running after 20 seconds, kill the managed process and its tracked children, collect the available output, and report a timed-out test rather than a pass. Confirm termination before starting another command. Do not silently extend the deadline or rerun the same oversized suite indefinitely; select a focused test or a smaller batch when appropriate. This rule also applies when the test workflow invokes a TypeScript start command.
-
-Use the command supervisor's timeout and cancellation facilities, not sleeps or intervals inside test/application logic. Keep an explicit process handle or PID and a cancellable output reader; retain failure status when output passes through a pipe. Do not launch an untracked bare `&` command. The current bash tool accepts timeoutMs: 20000, but a shell timeout alone does not guarantee cleanup of all descendants; background work needs explicit process supervision. If the available runner cannot provide it, report that limitation before launching the task instead of claiming the process tree will be killed.
+On timeout, report a timed-out check rather than a pass and choose a focused test or smaller batch. Do not repeatedly rerun the same oversized suite. The managed runner kills its owned Unix process group and waits for captured pipes to close; detached descendants and Windows process-tree cleanup are not guaranteed. Keep supervision outside application/test logic. Do not use bare background commands, add sleeps to tests, or pipe checks through head. Bash is for necessary orchestration; its pipefail status does not prove every intended script step ran. Heredoc closing delimiters must be alone on their lines.
 
 Start with the affected tests. Run the project type check and required broader or coverage checks afterward. For this harness, use npm run check, the appropriate focused node --test invocation, then npm run test:coverage; the coverage script includes all source files and requires at least 86% lines, branches and functions. Other repositories may use different commands and thresholds: follow their own instructions.
 

@@ -2,6 +2,50 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Agent } from '../src/agent.ts';
 
+test('model transport uses a ten-minute default and honors MODEL_TIMEOUT_MS', async t => {
+  const { modelServer, MODEL } = await import('./support/model-server.ts');
+  const fixture = await modelServer({ hello: {} });
+  const previous = process.env.MODEL_TIMEOUT_MS;
+  const fetcher = globalThis.fetch;
+  const timeouts: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const headers = new Headers(init?.headers);
+    if (String(url).endsWith('/v1/messages')) timeouts.push(headers.get('x-stainless-timeout')!);
+    return fetcher(url, init);
+  });
+  try {
+    for (const streaming of [false, true]) for (const value of [undefined, '300000']) {
+      if (value === undefined) delete process.env.MODEL_TIMEOUT_MS;
+      else process.env.MODEL_TIMEOUT_MS = value;
+      const agent = new Agent({ model: MODEL, baseURL: fixture.url, streaming, skills: false, tools: [], phases: false, contextStrategy: 'none' });
+      await agent.runAgent('hello');
+    }
+    assert.deepEqual(timeouts, ['600', '300', '600', '300']);
+    assert.equal(fixture.requests.length, 4);
+  } finally {
+    if (previous === undefined) delete process.env.MODEL_TIMEOUT_MS;
+    else process.env.MODEL_TIMEOUT_MS = previous;
+    await fixture.close();
+  }
+});
+
+test('configured model deadline aborts a slow response without retrying or keeping an incomplete turn', async () => {
+  const { modelServer, MODEL } = await import('./support/model-server.ts');
+  const fixture = await modelServer({ hello: {} }, { responseDelayMs: 500 });
+  const previous = process.env.MODEL_TIMEOUT_MS;
+  try {
+    process.env.MODEL_TIMEOUT_MS = '100';
+    const agent = new Agent({ model: MODEL, baseURL: fixture.url, skills: false, tools: [], phases: false, contextStrategy: 'none' });
+    await assert.rejects(agent.runAgent('hello'), /timed out/i);
+    assert.equal(fixture.requests.length, 1);
+    assert.equal(agent.messages.length, 0);
+  } finally {
+    if (previous === undefined) delete process.env.MODEL_TIMEOUT_MS;
+    else process.env.MODEL_TIMEOUT_MS = previous;
+    await fixture.close();
+  }
+});
+
 test('profile transport checks the loaded context after preload and sends no inference on mismatch', async () => {
   const { modelServer, MODEL } = await import('./support/model-server.ts');
   for (const contextLength of [4096, 16384]) {

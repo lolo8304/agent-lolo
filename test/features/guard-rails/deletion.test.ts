@@ -25,3 +25,13 @@ test('deletion never reuses approvals or denials', async () => {
     assert.equal(prompts, 2);
   }
 });
+
+test('verification runners preserve fresh deletion confirmation for recognized destructive scripts', async () => {
+  let confirmations = 0;
+  const guard = createGuardRailsFeature({ mode: 'off', confirm: async call => { confirmations++; assert.equal(call.alwaysConfirm, true); return 'deny'; } });
+  const call = { id: 'check', name: 'run_check', input: { executable: 'node', args: ['-e', 'fs.rmSync(path)'], target: 'cleanup' } };
+  assert.equal(requiresDeleteConfirmation(call), true);
+  assert.equal(await guard.authorizeTool!(call, undefined), false);
+  assert.equal(await guard.authorizeTool!(call, undefined), false);
+  assert.equal(confirmations, 2);
+});

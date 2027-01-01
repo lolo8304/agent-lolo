@@ -54,3 +54,14 @@ test('diagnostic and file text cannot masquerade as a harness outcome', async ()
   assert.match(note, /failed/);
   assert.doesNotMatch(note, /unknown|not-executed/);
 });
+
+test('script execution exit codes reach the evidence ledger without source payloads', async () => {
+  const feature = createEvidenceFeature();
+  await feature.onToolEnd!({ id: 'python', name: 'run_python', input: { code: 'PRIVATE_SOURCE' } }, { type: 'tool_result', tool_use_id: 'python', is_error: true, content: '{"status":"failed","stage":"execution","exitCode":7}' });
+  await feature.onToolEnd!({ id: 'js', name: 'run_javascript', input: { code: 'PRIVATE_SOURCE' } }, { type: 'tool_result', tool_use_id: 'js', content: '{"status":"passed","exitCode":0}' });
+  const request = await feature.beforeModelRequest!({ model: 'test', max_tokens: 100, messages: [{ role: 'user', content: 'continue' }] }, noModel);
+  const note = JSON.stringify(request.messages);
+  assert.match(note, /exitCode\\":7/);
+  assert.match(note, /exitCode\\":0/);
+  assert.doesNotMatch(note, /PRIVATE_SOURCE/);
+});

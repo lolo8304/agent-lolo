@@ -1,3 +1,5 @@
+import { traceSpan } from '../telemetry/index.ts';
+import { cancellationSignal } from '../cancellation/index.ts';
 import { createHash } from 'node:crypto';
 import type { ToolCommand } from '../../tools/command.ts';
 import type { HarnessFeature, ToolCall } from '../feature.ts';
@@ -50,7 +52,8 @@ interface GateOptions {
 export async function gate(call: ToolCall, command: ToolCommand | undefined, options: GateOptions): Promise<boolean> {
   if (options.requireEveryTime) {
     try {
-      const answer = await options.confirm({ ...call, alwaysConfirm: true });
+      const answer = await traceSpan('approval', { tool: call.name, approvalKind: 'prompt' }, () => options.confirm({ ...call, alwaysConfirm: true }));
+      cancellationSignal()?.throwIfAborted();
       return answer === true || answer === 'once';
     } catch { return false; }
   }
@@ -64,7 +67,8 @@ export async function gate(call: ToolCall, command: ToolCommand | undefined, opt
       : !ASK_FIRST.has(call.name) && command?.permission === 'read') return true;
   }
   try {
-    const decision = await options.confirm(call);
+    const decision = await traceSpan('approval', { tool: call.name, approvalKind: 'prompt' }, () => options.confirm(call));
+    cancellationSignal()?.throwIfAborted();
     if (decision === 'always' || decision === 'deny' || decision === false) {
       const saved = decision === 'always' ? 'always' : 'deny';
       await options.remember?.(hash, saved);

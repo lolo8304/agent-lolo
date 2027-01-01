@@ -55,3 +55,50 @@ test('equivalent npm test spellings and default working directories share a fail
   await feature.onToolEnd!({ id: 'two', name: 'bash', input: { command: ' npm run test ', cwd: '.', timeoutMs: 2000 } }, result);
   assert.match(feature.pauseReason!()!, /limit reached/);
 });
+
+test('changing presentation descriptions cannot evade the repeated-failure limit', async () => {
+  const feature = createLoopFeature(2);
+  const failed = { type: 'tool_result' as const, tool_use_id: 'check', is_error: true, content: 'fixture failure' };
+  for (const task_description of ['Running the checks', 'Checking the repair']) {
+    await feature.onToolEnd!({ id: task_description, name: 'bash', input: { command: 'npm test', task_description } }, failed);
+  }
+  assert.match(feature.pauseReason!()!, /repeated tool failure limit/);
+});
+
+test('successful edits and changing verification targets cannot renew the repair allowance', async () => {
+  const feature = createLoopFeature(3);
+  for (const [index, repair] of ['edit_file', 'bash', 'write_file'].entries()) {
+    await feature.onToolEnd!({ id: `repair-${index}`, name: repair, input: { path: 'fixture.ts', command: 'python3 fix.py' } },
+      { type: 'tool_result', tool_use_id: `repair-${index}`, content: 'changed' });
+    await feature.onToolEnd!({ id: `check-${index}`, name: 'run_check', input: { target: `renamed-${index}`, executable: 'npm', args: ['test'] } },
+      { type: 'tool_result', tool_use_id: `check-${index}`, is_error: true, content: JSON.stringify({ target: `renamed-${index}`, status: 'failed', exitCode: 1, stdout: 'FAIL', stderr: '' }) });
+  }
+  assert.match(feature.pauseReason!()!, /repair attempt limit/);
+  await feature.onTurnStart!('new approach', []);
+  assert.equal(feature.pauseReason!(), undefined);
+});
+
+test('legacy npm test variants share the repair cap despite successful interleaved operations', async () => {
+  const feature = createLoopFeature(3);
+  for (const [index, command] of ['npm test', 'cd /fixture && npm test 2>&1 | head -50', 'npm run test -- --verbose'].entries()) {
+    await feature.onToolEnd!({ id: `read-${index}`, name: 'read_file', input: { path: 'fixture.ts' } }, { type: 'tool_result', tool_use_id: `read-${index}`, content: 'source' });
+    await feature.onToolEnd!({ id: `run-${index}`, name: 'bash', input: { command } }, { type: 'tool_result', tool_use_id: `run-${index}`, is_error: true, content: '{"exitCode":1,"stdout":"FAIL","stderr":""}' });
+  }
+  assert.match(feature.pauseReason!()!, /repair attempt limit/);
+});
+
+test('denied and unexecuted checks do not consume repair attempts', async () => {
+  const feature = createLoopFeature(2);
+  for (const content of ['Tool execution denied by guard rails. Do not retry without user permission.', 'Tool batch limit reached before tool execution.']) {
+    for (let index = 0; index < 3; index++) await feature.onToolEnd!({ id: 'x', name: 'run_check', input: {} }, { type: 'tool_result', tool_use_id: 'x', is_error: true, content });
+  }
+  assert.equal(feature.pauseReason!(), undefined);
+});
+
+test('switching languages or changing source cannot bypass the failed-script allowance', async () => {
+  const feature = createLoopFeature(3);
+  for (const [index, name] of ['run_python', 'run_javascript', 'run_python'].entries()) {
+    await feature.onToolEnd!({ id: String(index), name, input: { code: `invalid ${index}` } }, { type: 'tool_result', tool_use_id: String(index), is_error: true, content: '{"status":"failed","stage":"syntax","exitCode":1}' });
+  }
+  assert.match(feature.pauseReason!()!, /repair attempt limit/);
+});

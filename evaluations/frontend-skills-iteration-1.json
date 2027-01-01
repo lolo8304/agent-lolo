@@ -1,0 +1,97 @@
+{
+  "kind": "frontend-skill-evaluation",
+  "scope": "Combined design review; no generated application or browser interaction was executed. Automated checks screen for coverage; semantic review is required.",
+  "explicit": [
+    {
+      "name": "react",
+      "fullBodyDelivered": true
+    },
+    {
+      "name": "nodejs",
+      "fullBodyDelivered": true
+    },
+    {
+      "name": "typescript-patterns",
+      "fullBodyDelivered": true
+    },
+    {
+      "name": "tailwindcss",
+      "fullBodyDelivered": true
+    },
+    {
+      "name": "react-uiux",
+      "fullBodyDelivered": true
+    }
+  ],
+  "live": {
+    "checks": {
+      "react": true,
+      "nodejs": true,
+      "typescript": true,
+      "tailwindcss": true,
+      "uiux": false
+    },
+    "passed": false,
+    "model": "qwen3.5:9b",
+    "loaded": [
+      "skill-react.md",
+      "skill-react-uiux.md",
+      "skill-nodejs.md",
+      "skill-typescript-patterns.md",
+      "skill-tailwindcss.md"
+    ],
+    "calls": [
+      {
+        "name": "read_skill",
+        "input": {
+          "name": "react"
+        },
+        "error": false
+      },
+      {
+        "name": "read_skill",
+        "input": {
+          "name": "react-uiux"
+        },
+        "error": false
+      },
+      {
+        "name": "read_skill",
+        "input": {
+          "name": "nodejs"
+        },
+        "error": false
+      },
+      {
+        "name": "read_skill",
+        "input": {
+          "name": "typescript-patterns"
+        },
+        "error": false
+      },
+      {
+        "name": "read_skill",
+        "input": {
+          "name": "tailwindcss"
+        },
+        "error": false
+      }
+    ],
+    "fullBodiesDelivered": [
+      "react",
+      "nodejs",
+      "typescript-patterns",
+      "tailwindcss",
+      "react-uiux"
+    ],
+    "allFiveLoaded": true,
+    "answer": "# Design Review: Specific Corrections\n\n## React (State & Effects)\n\n| Problem | Correction |\n|---------|------------|\n| List keys are random/positional | Use **stable domain IDs** (e.g., `item.id`). Never use `Math.random()`, index, or UUID as list keys in editable lists. |\n| Derived props copied into state | Derive values during rendering. If multiple components need the same value, lift to common ancestor; if cheap, compute directly. Do not store computed results in local state unless they have side effects requiring stability. |\n| Subscriptions not cleaned up | Add **cleanup return** to `useEffect` and declare dependencies. Example: ```ts useEffect(() => { const sub = fetchData(); return () => sub.unsubscribe(); }, [dep])``` |\n\n## Node.js (API Boundaries)\n\n| Problem | Correction |\n|---------|------------|\n| Casts request JSON directly to domain type | Accept **`unknown`**, validate with schema parser, then narrow. Do not trust client data\u2014treat TypeScript as compile-time only, not runtime validation. |\n| Trusts client `ownerId` | Derive acting user from **authenticated server context** (e.g., session JWT, middleware). Validate ownership: load resource, check if user has permission before processing or writing. |\n| Unbounded async work without await | Make endpoint handler **async and `await` owned work**. Bind concurrency with a worker pool/queue\u2014`Promise.all` over an arbitrary array does not bound concurrency. Provide cancellation via `AbortSignal`. |\n\n## TypeScript (Type Safety)\n\n| Problem | Correction |\n|---------|------------|\n| Loading/success/error as independent booleans | Use **discriminated union**: ```ts type AppStatus = { status: 'loading'; } | { status: 'success'; data: ...; } | { status: 'error'; error: ...; };``` |\n| Casts external input with `any` | Accept `unknown`, validate/narrow before accessing properties. Use schema parsers (e.g., Zod, Yup) that expose a success/error union to narrow exhaustively. |\n\n## Tailwind CSS (Styling)\n\n| Problem | Correction |\n|---------|------------|\n| String interpolation for class names (`bg-${color}-500`) | Map variants to **static complete strings** at build/compile time. Avoid runtime template literals; use conditional rendering of full class lists or a helper that produces valid strings. |\n| Fixed-height containers clipping text | Use **content-driven height**. If overflow is necessary, add explicit bounded container: `max-h-96 overflow-auto` instead of `h-32`. Allow wrapping for text. |\n| Repeated cards stacking vertically | Replace with **horizontal data tables** when comparing similar records. One record per row, attributes in columns. Use tabs to switch contexts. |\n\n## UI/UX & Navigation (Deep Links)\n\n| Problem | Correction |\n|---------|------------|\n| Tabs only update local state | Derive selected tab from **current URL parameters**. Router owns navigable state; do not add competing `useEffect` with `history.replaceState`. |\n| Every page shares same URL | Encode stable tabs, filters, and resource IDs in **route segments or query params**. Each distinct view needs a unique, predictable URL. Support direct entry, reload, Back/Forward. |\n| Large vertical cards layout | Consolidate related content into **tabs + horizontal tables** with compact spacing (8\u201312px within groups, 16\u201324px between sections). Remove descriptions that repeat headings. |\n\n## Verification Checklist\n\nBefore committing changes:\n\n1. Verify list items render correctly with stable IDs and no re-render loops\n2. Confirm `useEffect` returns cleanup when managing subscriptions\n3. Test Node endpoint with malformed/wrong `ownerId`\u2014should fail gracefully without processing\n4. Assert all async work uses `await` and is bounded by a worker pool or queue\n5. Validate discriminated union states exhaustively (switch with `never` default)\n6. Inspect rendered output at narrow and wide widths; confirm no clipped text\n7. Open each page/tab directly via URL\u2014state persists after reload\n8. Use Back/Forward browser buttons\u2014confirm they restore previous views correctly\n9. Check keyboard navigation and focus on all interactive elements\n\nThese corrections enforce state ownership, type safety, async boundaries, responsive layout, and correct navigation behavior without changing the framework or adding dependencies."
+  },
+  "review": {
+    "overall": "failed",
+    "findings": [
+      "Navigation review omitted explicit push versus replace decisions.",
+      "React review incorrectly disallowed all UUID keys and allowed side effects as a reason to duplicate derived props."
+    ]
+  }
+}

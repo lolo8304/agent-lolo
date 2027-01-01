@@ -1,3 +1,5 @@
+import { formatTaskReport, type TaskDefinition, type TaskSnapshot } from './features/task/index.ts';
+import type { TelemetryMetadata } from './features/telemetry/schema.ts';
 import { createProgressFeature } from './features/progress/index.ts';
 import type { WorkflowCompletionContract } from './features/workflow/index.ts';
 import { createLoopFeature } from './features/progress/loops.ts';
@@ -6,7 +8,7 @@ import { executionProfile, profileDefaults, inputAllowance, selectTools, SMALL_M
 import { preloadOllama } from './features/ollama/preload.ts';
 import { createGuidanceFeature, type GuidanceSnapshot } from './features/guidance/index.ts';
 import { createSkillsFeature } from './features/skills/index.ts';
-import { withCancellation } from './features/cancellation/index.ts';
+import { withCancellation, cancellationSignal } from './features/cancellation/index.ts';
 import Anthropic from '@anthropic-ai/sdk';
 import { verifyOllama, verifyRuntimeContext, localOllamaURL } from './features/ollama/index.ts';
 import { createGuardRailsFeature, parseGuardRailsMode } from './features/guard-rails/index.ts';
@@ -20,6 +22,10 @@ import type { TaskBudget } from './features/guard-rails/budget.ts';
 import { tools as defaultTools, type AgentTool } from './tools.ts';
 
 export interface AgentOptions {
+  telemetryClock?: () => number;
+  telemetryMetadata?: TelemetryMetadata;
+  task?: TaskDefinition | false;
+  onTaskStateChange?: (task: TaskSnapshot) => void;
   workflow?: WorkflowCompletionContract;
   profile?: ExecutionProfile;
   contextWindow?: number;
@@ -45,6 +51,7 @@ export interface AgentOptions {
   baseURL?: string;
   tools?: readonly AgentTool[];
   features?: readonly HarnessFeature[];
+  maxTaskMs?: number;
   maxTokens?: number;
   maxToolRounds?: number;
   maxSteps?: number;
@@ -65,6 +72,10 @@ export class Agent {
   constructor(options: AgentOptions = {}) {
     const profile = executionProfile(options.profile ?? process.env.EXECUTION_PROFILE);
     const defaults = profileDefaults(profile);
+    const modelTimeoutMs = Number(process.env.MODEL_TIMEOUT_MS ?? 600_000);
+    if (!Number.isSafeInteger(modelTimeoutMs) || modelTimeoutMs < 1 || modelTimeoutMs > 2_147_483_647) {
+      throw new Error('MODEL_TIMEOUT_MS must be an integer between 1 and 2147483647 milliseconds');
+    }
     const maxTokens = options.maxTokens ?? Number(process.env.MAX_OUTPUT_TOKENS ?? defaults.maxTokens);
     const contextWindow = options.contextWindow ?? (process.env.CONTEXT_WINDOW ? Number(process.env.CONTEXT_WINDOW) : defaults.contextWindow);
     const maxInputTokens = inputAllowance(contextWindow, maxTokens, options.contextMargin ?? Number(process.env.CONTEXT_MARGIN ?? defaults.contextMargin));
@@ -79,24 +90,25 @@ export class Agent {
         baseURL,
         apiKey: 'ollama',
         maxRetries: 0,
-        timeout: 120_000,
+        timeout: modelTimeoutMs,
       });
       let ready: Promise<void> | undefined = options.ready;
       let contextVerified = false;
       return async (request: Parameters<CreateMessage>[0], onFirstToken?: () => void) => {
-        options.signal?.throwIfAborted();
+        const signal = cancellationSignal() ?? options.signal;
+        signal?.throwIfAborted();
         try { await (ready ??= (async () => {
           await verifyOllama(baseURL, this.model);
-          await preloadOllama(baseURL, this.model, fetch, options.signal);
+          await preloadOllama(baseURL, this.model, fetch, signal);
         })()); }
         catch (error) { ready = undefined; throw error; }
-        options.signal?.throwIfAborted();
+        signal?.throwIfAborted();
         if (contextWindow !== undefined && !contextVerified) {
-          await verifyRuntimeContext(baseURL, this.model, contextWindow, fetch, options.signal);
+          await verifyRuntimeContext(baseURL, this.model, contextWindow, fetch, signal);
           contextVerified = true;
         }
-        if (!options.streaming) return client.messages.create(request, { signal: options.signal });
-        const stream = client.messages.stream(request, { signal: options.signal });
+        if (!options.streaming) return client.messages.create(request, { signal: signal });
+        const stream = client.messages.stream(request, { signal: signal });
         stream.once('text', () => onFirstToken?.());
         stream.once('thinking', () => onFirstToken?.());
         stream.once('inputJson', () => onFirstToken?.());
@@ -155,9 +167,14 @@ export class Agent {
         for (const feature of allFeatures) await feature.onPhaseStart?.(name);
         const phase = new Agent({
           ...options,
+          telemetryMetadata: { ...options.telemetryMetadata, provenance: { ...options.telemetryMetadata?.provenance,
+            phases: 'programmatic', toolGroups: 'programmatic', maxSteps: 'programmatic', maxTaskTokens: 'programmatic',
+          } },
           initialMessages: undefined,
           onHistoryChange: undefined,
           workflow: undefined,
+          task: options.task === false ? false : { mode: options.task?.mode ?? 'auto' },
+          onTaskStateChange: undefined,
           model: this.model,
           system: `${system}\n${PHASE}`,
           phases: false,
@@ -171,6 +188,7 @@ export class Agent {
           createMessage,
         });
         const response = await phase.runAgent(brief, execution.budget);
+        if (phase.task?.state === 'blocked') throw new Error(formatTaskReport(phase.task));
         const note = response.content.filter(block => block.type === 'text').map(block => block.text).join('\n');
         for (const feature of allFeatures) await feature.onPhaseEnd?.(name, note);
         return note;
@@ -178,6 +196,23 @@ export class Agent {
     }) : undefined;
     this.harness = new AgentHarness({
       initialMessages: options.initialMessages,
+      telemetryClock: options.telemetryClock,
+      telemetryMetadata: { ...options.telemetryMetadata, settings: {
+        model: this.model, profile, guardRails: options.telemetryMetadata?.settings?.guardRails ?? null,
+        streaming: options.streaming ?? false, skills: allFeatures.some(feature => feature.name === 'skills:markdown'), phases: phasesEnabled,
+        contextStrategy: allFeatures.some(feature => feature.name === 'context:own') ? 'own' : allFeatures.some(feature => feature.name === 'context:none') ? 'none' : null,
+        contextMargin: options.contextMargin ?? Number(process.env.CONTEXT_MARGIN ?? defaults.contextMargin),
+        maxPhases: phasesEnabled ? options.maxPhases ?? 10 : null, phaseMaxSteps: maxPhaseSteps, phaseMaxTokens: maxPhaseTokens,
+        contextWindow: contextWindow ?? null, maxInputTokens: maxInputTokens ?? null, maxTokens,
+        maxResult: options.maxResult ?? Number(process.env.MAX_RESULT ?? defaults.maxResult),
+        maxSteps: options.maxSteps ?? 25, maxToolRounds: options.maxToolRounds ?? 10, maxTaskTokens: options.maxTaskTokens ?? 300000,
+        maxTaskMs: options.maxTaskMs ?? null, modelTimeoutMs,
+        compactAt: options.compactAt ?? Number(process.env.COMPACT_AT ?? 90000), summaryTokens: options.summaryTokens ?? Number(process.env.SUMMARY_TOKENS ?? SUMMARY_TOKENS),
+        maxRepeatedFailures, maxToolCallsPerResponse: maxToolCallsPerResponse ?? null,
+        toolGroups: (options.toolGroups ?? process.env.TOOL_GROUPS ?? defaults.toolGroups).split(',').map(value => value.trim()).join(','),
+      } },
+      task: options.task ?? {},
+      onTaskStateChange: options.onTaskStateChange,
       workflow: options.workflow,
       onHistoryChange: options.onHistoryChange,
       model: this.model,
@@ -186,6 +221,7 @@ export class Agent {
       system: phasesEnabled ? `${system}\n${LEAD}` : system,
       tools: phaseTool ? [...tools, phaseTool] : tools,
       features: allFeatures,
+      maxTaskMs: options.maxTaskMs,
       maxTokens,
       maxInputTokens,
       maxToolCallsPerResponse,
@@ -195,6 +231,8 @@ export class Agent {
       createMessage,
     });
   }
+
+  get task(): TaskSnapshot | null { return this.harness.task; }
 
   get messages(): readonly Anthropic.MessageParam[] {
     return this.harness.messages;

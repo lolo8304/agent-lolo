@@ -4,7 +4,7 @@ triggers: bash task, shell script, bash, python3, rg, ripgrep, repository search
 ---
 # Execute a Bash task
 
-Use this workflow when a task needs several command-line operations or Python 3 for structured data processing. Use the existing bash tool; this workflow grants no permissions. Follow the user's scope and selected guard-rail mode.
+Use this workflow when a task needs several command-line operations or Python 3 for structured data processing. Use bash for shell orchestration, run_python for inline Python and run_javascript for inline JavaScript. These tools grant no permissions. Follow the user's scope and selected guard-rail mode.
 
 ## Inspect and plan
 
@@ -46,16 +46,19 @@ By default ripgrep respects ignore rules and skips hidden and binary files. Stat
 
 ## Call Python 3 safely
 
-Use the explicit `python3` executable. Put static code in a quoted heredoc and pass data as separately quoted arguments or through a data file. Never interpolate user data into Python source or use eval/exec on input. This standalone example makes no file changes:
+Use `run_python` with source in `code` and literal data in `args`. The tool uses python3, compiles syntax first without executing the program, then executes the same stdin source with the remaining total timeout (at most 20 seconds). It needs no shell heredoc or temporary file. Never interpolate user data into source or use eval/exec on input. Example tool arguments:
 
-```bash
-python3 - 'example value' <<'PY'
-import json
-import sys
-
-print(json.dumps({"value": sys.argv[1], "length": len(sys.argv[1])}))
-PY
+```json
+{
+  "code": "import json, sys\nprint(json.dumps({\"value\": sys.argv[1], \"length\": len(sys.argv[1])}))",
+  "args": ["example value"],
+  "cwd": ".",
+  "timeoutMs": 20000,
+  "task_description": "Summarizing the supplied value"
+}
 ```
+
+For JavaScript use run_javascript with code/args/cwd and an explicit moduleMode when needed: module (default) for imports, commonjs for require. It syntax-checks before execution using the current Node runtime. Both tools return stage, syntaxValidated, actual status and diagnostics; import/runtime failures remain errors after syntax succeeds.
 
 Here stdin contains the program; read data from arguments or an approved file instead of also expecting stdin to contain JSON. Prefer the standard library. For file transformations, inspect inputs first, validate types, write only authorized output paths and verify the result. Do not read credentials, dump the environment or include secrets in command arguments, output or reports.
 
@@ -63,7 +66,7 @@ Here stdin contains the program; read data from arguments or an approved file in
 
 Preserve existing execute approvals and protected-file rules. Obtain fresh one-time deletion confirmation for deletion, including cleanup hidden inside scripts, even in off mode; an always-allow choice is insufficient. Do not use Python or another interpreter to bypass approval. Shell deletion detection recognizes patterns and cannot intercept all script behavior.
 
-Commands and Python execute with the harness account's permissions. This workflow is not an OS sandbox or an isolation backend. Bash capture is limited to 1 MiB per stream; use bounded summaries for large inputs. The tool defaults to 30 seconds and accepts at most 120 seconds. Timeout of the direct shell does not guarantee descendant cleanup. Avoid untracked background jobs; use an existing managed process supervisor for long-running tasks and report missing supervision. Follow the TypeScript testing workflow when running TypeScript tests.
+Commands and Python execute with the harness account's permissions. This workflow is not an OS sandbox or an isolation backend. Bash capture is limited to 1 MiB per stream; use bounded summaries for large inputs. The tool defaults to 30 seconds and accepts at most 120 seconds. The managed supervisor kills its owned Unix process group and waits for close; detached descendants and Windows process trees retain documented cleanup limits. Avoid untracked background jobs; use an existing managed process supervisor for long-running tasks and report missing supervision. Follow the TypeScript testing workflow when running TypeScript tests.
 
 ## Verify and report
 

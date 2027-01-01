@@ -52,7 +52,7 @@ test('built-in workflows load through explicit names without changing the transc
       ['Test the code', 'typescript-test', 'sequential'],
       ['Run the code', 'typescript-run', 'npm start'],
       ['Use $typescript-test', 'typescript-test', 'sequential'],
-      ['Use $bash-task', 'bash-task', "python3 - 'example value'"],
+      ['Use $bash-task', 'bash-task', 'run_python'],
       ['Use skill-bash-task.md', 'bash-task', 'fresh one-time deletion confirmation'],
       ['Investigate a bug', 'systematic-debugging', 'Root cause investigation'],
       ['Fix unexpected behavior', 'systematic-debugging', 'One hypothesis'],

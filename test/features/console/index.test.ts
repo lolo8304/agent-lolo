@@ -169,17 +169,17 @@ test('expanded paste echo is one plain text line even at verbosity zero', () => 
   assert.equal(output[1], 'input> # heading **literal** next\n');
 });
 
-test('compaction reset notices are visible without verbosity and inherit phase indentation', async () => {
+test('compaction notices with task totals are visible without verbosity and inherit phase indentation', async () => {
   const output: string[] = [];
   const feature = createConsoleFeature({ verbose: 0, color: true, write: text => output.push(text) });
   const counters = { tokens: 1234, steps: 0, toolRounds: 0 };
   await feature.onContextCompacted?.(counters);
-  assert.match(output[0], /\u001b\[33mcontext> compressed; counters reset: ~1234 tokens, 0 steps, 0 tool rounds\./);
+  assert.match(output[0], /\u001b\[33mcontext> compressed: ~1234 context tokens; task totals: 0 model calls, 0 tool rounds\./);
   await feature.fork!('worker').onContextCompacted?.(counters);
   assert.match(output[1], /  │ .*context> compressed/);
   const plain: string[] = [];
   await createConsoleFeature({ color: false, write: text => plain.push(text) }).onContextCompacted?.(counters);
-  assert.deepEqual(plain, ['context> compressed; counters reset: ~1234 tokens, 0 steps, 0 tool rounds.\n']);
+  assert.deepEqual(plain, ['context> compressed: ~1234 context tokens; task totals: 0 model calls, 0 tool rounds.\n']);
 });
 
 

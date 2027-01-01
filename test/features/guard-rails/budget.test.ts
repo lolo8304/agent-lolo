@@ -40,17 +40,21 @@ test('rejects invalid limits and usage counters', () => {
 });
 
 
-test('successful compaction resets tokens and model steps', () => {
+test('compaction cannot renew cumulative tokens or model calls', () => {
   const task = budget({ maxSteps: 2, maxTaskTokens: 10 });
   task.beforeModelCall();
-  task.recordUsage(usage(10, 0));
-  task.beforeModelCall(true);
-  task.recordUsage(usage(20, 1));
+  task.recordUsage(usage(8, 1));
   task.resetAfterCompaction(3);
-  assert.equal(task.tokens, 3);
-  assert.equal(task.remainingTokens, 7);
-  assert.equal(task.steps, 0);
-  task.beforeModelCall();
+  assert.equal(task.tokens, 9);
+  assert.equal(task.remainingTokens, 1);
   assert.equal(task.steps, 1);
+  task.beforeModelCall();
+  task.resetAfterCompaction(1);
+  assert.equal(task.steps, 2);
+  assert.throws(() => task.beforeModelCall(true), /step limit/);
+  task.recordUsage(usage(1, 0));
+  task.resetAfterCompaction(0);
+  assert.equal(task.remainingTokens, 0);
+  assert.throws(() => task.beforeModelCall(true), /token limit/);
   assert.throws(() => task.resetAfterCompaction(-1), /Invalid compressed/);
 });

@@ -1,0 +1,140 @@
+{
+  "kind": "frontend-skill-evaluation",
+  "scope": "Combined design review; no generated application or browser interaction was executed. Automated checks screen for coverage; semantic review is required.",
+  "explicit": [
+    {
+      "name": "react",
+      "fullBodyDelivered": true
+    },
+    {
+      "name": "nodejs",
+      "fullBodyDelivered": true
+    },
+    {
+      "name": "typescript-patterns",
+      "fullBodyDelivered": true
+    },
+    {
+      "name": "tailwindcss",
+      "fullBodyDelivered": true
+    },
+    {
+      "name": "react-uiux",
+      "fullBodyDelivered": true
+    }
+  ],
+  "live": {
+    "checks": {
+      "react": true,
+      "nodejs": true,
+      "typescript": true,
+      "tailwindcss": true,
+      "uiux": true
+    },
+    "passed": true,
+    "model": "qwen3.5:9b",
+    "loaded": [
+      "skill-react.md",
+      "skill-nodejs.md",
+      "skill-typescript-patterns.md",
+      "skill-tailwindcss.md",
+      "skill-react-uiux.md"
+    ],
+    "calls": [
+      {
+        "name": "read_skill",
+        "input": {
+          "name": "react",
+          "task_description": "Review React list implementation and component state management issues"
+        },
+        "error": false
+      },
+      {
+        "name": "read_skill",
+        "input": {
+          "name": "nodejs",
+          "task_description": "Review Node.js API endpoint handling and async work lifecycle"
+        },
+        "error": false
+      },
+      {
+        "name": "read_skill",
+        "input": {
+          "name": "typescript-patterns",
+          "task_description": "Review TypeScript type patterns for loading/success/error states"
+        },
+        "error": false
+      },
+      {
+        "name": "read_skill",
+        "input": {
+          "name": "tailwindcss",
+          "task_description": "Review Tailwind CSS styling, spacing, and container approaches"
+        },
+        "error": false
+      },
+      {
+        "name": "read_skill",
+        "input": {
+          "name": "react-uiux",
+          "task_description": "Review React UI/UX design for compact layout, tabs, deep links and browser navigation"
+        },
+        "error": false
+      }
+    ],
+    "fullBodiesDelivered": [
+      "react",
+      "nodejs",
+      "typescript-patterns",
+      "tailwindcss",
+      "react-uiux"
+    ],
+    "allFiveLoaded": true,
+    "answer": "# Design Review: Concrete Corrections\n\n## React List & Subscription Cleanup\n\n**Fix list keys:** Use stable UUIDs assigned once to domain records. Generating new UUIDs or random keys during each render is the problem. Stable identifiers prevent unnecessary re-renders and ensure list stability.\n\n**Derive props, don't lift into state:** Compute values like `item.id`, `item.totalCount`, or derived fields directly in the rendering function. Copying derived props into state creates redundancy and makes updates expensive. Treat state as owned by a single component unless multiple components genuinely need it.\n\n**Clean up subscriptions:** Effects that create subscriptions must return cleanup functions. A subscription without explicit cleanup leaks references and causes memory issues. Declare actual dependencies with `useEffect`'s dependency array; stale requests from missing cleanup can overwrite current results.\n\n## Node.js Endpoint Corrections\n\n**Accept unknown, validate before use:** Do not cast external HTTP input to your domain type. Accept `unknown`, reject null/empty objects, then parse and narrow using a validation function. TypeScript types are compile-time contracts; they do not validate runtime data.\n\n**Derive acting user from auth context:** Never trust client-provided owner IDs. Extract the authenticated user from server-side token claims, load the resource, and verify that user owns it before processing. A well-formed ID is still untrusted ownership proof.\n\n**Await owned work and bind concurrency:** Async functions must `await` their long operations. Unbounded concurrent work requires queuing or worker pools\u2014not `Promise.all` over arbitrary input arrays\u2014which does not bound concurrency. Propagate failures rather than catching and logging them locally.\n\n## TypeScript State Patterns\n\n**Replace booleans with discriminated unions:** Loading, success, and error must be mutually exclusive states represented by a union type like:\n```ts\ntype AppResponse<Result> = \n  | { status: 'loading' }\n  | { status: 'success'; data: Result }\n  | { status: 'error'; error: Error }\n```\n\nA single `isLoading` boolean combined with `hasData` does not model the exclusive states properly and invites race conditions where both or neither might be true simultaneously.\n\n**Never cast external input:** External payloads must start as `unknown`, never `any`. Narrow them through validation before accessing any properties. A successful JSON.parse or TypeScript type check does not verify runtime correctness.\n\n## Tailwind CSS Class Construction\n\n**Use static complete class names:** Map logical variants to literal utility strings instead of interpolating partial utilities like `bg-${color}-500`. This ensures class names are statically discoverable, lintable, and build-time resolvable. Use your design system's predefined color tokens if they exist.\n\n**Remove fixed heights:** Content-driven height permits natural growth. Replace `h-64`, `fixed-height` classes with content sizing. For tables, use `overflow-x-auto` on a horizontally scrolleable region instead of hiding overflow with clipped containers that cut off text.\n\n## UI Layout & Navigation\n\n**Swap card stacks for tabs + horizontal tables:** Vertical card stacks repeat labels and waste space. Use tabs to separate peer views that users toggle between; use horizontal comparison tables to display structured records with one row per item and attributes in columns. Put search, filters, counts, and view controls into a compact toolbar when they fit.\n\n**Router owns navigation state:** The router must derive selected tabs/views from the URL on every load, not local React state. Direct navigation through framework links is required. Push history entries for meaningful page/tab changes so browser Back and Forward function correctly. Avoid local tab-state effects that call `history.replaceState`; they compete with the router and leave stale panels.\n\n**Every page must have a unique stable URL:** Encode tabs, filters, sort options, and pagination into route segments or query parameters. This enables deep linking, direct requests, and reload restoration. Verify by direct entry, then navigate through multiple views using Back/Forward.\n\n## Verification Checklist\n\n- Confirm list keys remain stable after component remounts\n- Verify effects return cleanup for subscriptions\n- Validate that external JSON passes `unknown` \u2192 validation \u2192 type narrow chain\n- Test endpoints with malformed or unauthenticated requests\n- Check discriminated union exhaustiveness (switch with `never` default)\n- Inspect rendered UI at narrow widths to verify horizontal scroll regions\n- Navigate through multiple pages/tabs, then confirm Back/Forward restore correct state"
+  },
+  "review": {
+    "overall": "passed",
+    "method": "Manual semantic review of the completed live response, after automated coverage screening. This is a pass for the combined design-review scenario, not a guarantee across arbitrary future tasks.",
+    "results": {
+      "react": {
+        "passed": true,
+        "evidence": "Stable IDs assigned once, direct render-time derivation, subscription cleanup and real effect dependencies. No blanket rejection of UUIDs or unnecessary useMemo."
+      },
+      "nodejs": {
+        "passed": true,
+        "evidence": "Unknown input validated before use; authenticated server identity checked against loaded resource ownership; owned work awaited with queue/worker-pool concurrency limits. No invalid async example or Promise.race cancellation claim."
+      },
+      "typescript-patterns": {
+        "passed": true,
+        "evidence": "Unknown narrowed through validation, mutually exclusive discriminated union with a valid generic declaration, and never-based exhaustive-check recommendation. No unchecked domain cast or unverified parser API."
+      },
+      "tailwindcss": {
+        "passed": true,
+        "evidence": "Complete statically discoverable utility strings, content-driven height, and overflow-x-auto for accessible table columns. No width-as-height fix or hidden overflow recommendation."
+      },
+      "react-uiux": {
+        "passed": true,
+        "evidence": "Compact tabs and horizontal record tables, URL-owned router selection, stable per-view deep links, meaningful history pushes, reload/direct-entry and Back/Forward verification. Rejects competing local-state replaceState effects."
+      }
+    },
+    "limits": [
+      "No generated application, browser Back/Forward interactions or rendered visual layout was executed.",
+      "The final review did not enumerate every skill instruction, including the positive transient-edit replace-history rule. The guidance contains that rule; this pass covers the design flaws in the evaluation task.",
+      "Keyword screening is a coverage signal; manual review determined the result."
+    ]
+  },
+  "skillSha256": {
+    "react": "b83a50c2bd5d6562d66084def5c081a3fe743fe1a8391adc9bf3ffa4f2c3ebe3",
+    "nodejs": "f35ea53f8a612e377de2ed626a0d9a8e0604a1d7e7b004f5c5d4f1fce0d05ea8",
+    "typescript-patterns": "535f1feb12e9a154aae6a731a6cf8c81dc253ac2c727d970bab47436b2279acf",
+    "tailwindcss": "956c9a039ebfb04bb31ec88d06a02933762f62d284e5808f4ebd67c61efed3e0",
+    "react-uiux": "1bb8af3df4eab7c7bd6a3a3e116a06603fc594606341151455238c296797b519"
+  },
+  "verification": {
+    "skillCatalog": "passed: 18 entries",
+    "skillRuntimeTests": "passed: 10 tests",
+    "typescriptCheck": "passed",
+    "evaluationScriptSyntax": "passed",
+    "whitespaceCheck": "passed"
+  }
+}

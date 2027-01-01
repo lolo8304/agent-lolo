@@ -1,3 +1,4 @@
+import type { TelemetryEvent } from './telemetry/schema.ts';
 import type Anthropic from '@anthropic-ai/sdk';
 import type { FileAccessRequest } from './file-access/index.ts';
 import type { ToolCommand } from '../tools/command.ts';
@@ -25,6 +26,8 @@ export type NotifyContextAdded = (addition: ContextAddition) => Promise<void>;
 /** Optional policy and presentation hooks. */
 export interface HarnessFeature {
   readonly name: string;
+  /** Best-effort metadata only: no prompts, arguments, outputs or exception text. */
+  onTelemetry?(event: TelemetryEvent): void | Promise<void>;
   /** Runtime-bound commands, registered through the normal authorization pipeline. */
   readonly tools?: readonly ToolCommand[];
   /** A manual turn starts before any request projections; phases have separate features. */
@@ -43,7 +46,7 @@ export interface HarnessFeature {
   beforeModelRequest?(request: ModelRequest, callModel: ModelCall, notifyContextAdded?: NotifyContextAdded): ModelRequest | Promise<ModelRequest>;
   /** Changes only when a new smaller context projection is successfully applied. */
   contextCompactionVersion?(): number;
-  /** Force a smaller request projection when an active budget is exhausted. */
+  /** Explicit bounded request reduction; never renews an exhausted task budget. */
   compactContext?(request: ModelRequest, callModel: ModelCall): ModelRequest | Promise<ModelRequest>;
   transformToolResult?(result: Anthropic.ToolResultBlockParam): Anthropic.ToolResultBlockParam | Promise<Anthropic.ToolResultBlockParam>;
   onUsage?(usage: Anthropic.Usage): void | Promise<void>;

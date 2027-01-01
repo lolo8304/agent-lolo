@@ -1,3 +1,4 @@
+import { settingEnvironment } from '../telemetry/metadata.ts';
 import { lstat, open, realpath } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { parseEnv } from 'node:util';
@@ -32,10 +33,13 @@ async function configurationFile(path: string): Promise<Record<string, string> |
 }
 
 /** Base layers first, then selected profile layers; process settings and CLI selection win. */
-export async function loadConfiguration(home: string, cwd = process.cwd(), profileOverride?: string): Promise<{ loaded: string[]; project: string }> {
+export async function loadConfiguration(home: string, cwd = process.cwd(), profileOverride?: string): Promise<{ loaded: string[]; project: string; sources: Record<string, string> }> {
   if (profileOverride !== undefined) executionProfile(profileOverride);
   const project = resolve(cwd, '.harness', '.env');
   const loaded: string[] = [];
+  const sources: Record<string, string> = {};
+  const keys = new Set(Object.values(settingEnvironment));
+  const track = (values: Record<string, string>, origin: string) => { for (const key of Object.keys(values)) if (keys.has(key)) sources[key] = origin; };
   const explicit = { ...process.env };
   const values: Record<string, string> = {};
   const bases = [...new Set([resolve(home, '.env'), resolve(cwd, '.env'), project])];
@@ -43,6 +47,7 @@ export async function loadConfiguration(home: string, cwd = process.cwd(), profi
     const parsed = await configurationFile(path);
     if (!parsed) continue;
     Object.assign(values, parsed);
+    track(parsed, path === resolve(home, '.env') ? 'home.shared' : path === project ? 'project.harness.shared' : 'project.shared');
     loaded.push(path);
   }
   const profile = executionProfile(profileOverride ?? explicit.EXECUTION_PROFILE ?? values.EXECUTION_PROFILE);
@@ -52,9 +57,12 @@ export async function loadConfiguration(home: string, cwd = process.cwd(), profi
     if (!parsed) continue;
     if (parsed.EXECUTION_PROFILE !== undefined && parsed.EXECUTION_PROFILE !== profile) throw new Error('Profile files cannot change EXECUTION_PROFILE; select it in the shared .env or with --profile');
     Object.assign(values, parsed);
+    track(parsed, base === resolve(home, '.env') ? 'home.profile' : base === project ? 'project.harness.profile' : 'project.profile');
     loaded.push(path);
   }
   Object.assign(process.env, values, explicit);
+  track(Object.fromEntries(Object.entries(explicit).filter((entry): entry is [string, string] => entry[1] !== undefined)), 'environment');
   if (profileOverride !== undefined) process.env.EXECUTION_PROFILE = profile;
-  return { loaded, project };
+  if (profileOverride !== undefined) sources.EXECUTION_PROFILE = 'cli';
+  return { loaded, project, sources };
 }

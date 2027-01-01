@@ -1,13 +1,15 @@
+import { asSummary, telemetry, traceSpan } from '../telemetry/index.ts';
 import type Anthropic from '@anthropic-ai/sdk';
 import type { HarnessFeature, ModelRequest, ModelCall } from '../feature.ts';
 import { fit, MAX_RESULT } from './fit.ts';
 import { ContextPausedError } from './pause.ts';
 import { fitCommandResult } from './command-result.ts';
+import { cost } from './usage.ts';
 
 export { fit, MAX_RESULT } from './fit.ts';
 export { cost } from './usage.ts';
 export const CONTEXT = {
-  system: 'You are a helpful assistant. Use the provided tools to calculate, read and write files, and run shell commands as needed to complete the user request. Relative paths resolve from the agent working directory. When several tool operations are already known, return multiple tool calls in one response; the harness authorizes and executes them sequentially. Wait for inspection or validation results before dependent decisions. Once observed tool results satisfy all requested work, answer directly in assistant text. Do not call bash merely to print an answer or repeat a successful operation to restate its result. Use further tools only for remaining requested work or verification. Use delete_file for deleting local files instead of shell commands. File deletion requires explicit one-time user approval even when other guard rails are off.',
+  system: 'You are a helpful assistant. Use run_check with literal executable/args and a stable target for tests, type checks and builds; inspect real exit status and test discovery. Never pipe verification output through head. Use the provided tools to calculate, read and write files, and run shell commands as needed to complete the user request. Relative paths resolve from the agent working directory. Batch already-known independent tool operations within the effective per-response tool-call limit; the harness authorizes and executes them sequentially. Wait for inspection or validation results before dependent decisions. Reuse file contents and numbered lines already available in the conversation. Read only missing or clipped ranges; do not reread a whole file merely to retrieve lines already shown. A fresh read is appropriate after an edit, a command that may change files, an external change, or an explicit request to verify current contents. Once observed tool results satisfy all requested work, answer directly in assistant text. Do not call bash merely to print an answer or repeat a successful operation to restate its result. Use further tools only for remaining requested work or verification. Use delete_file for deleting local files instead of shell commands. File deletion requires explicit one-time user approval even when other guard rails are off.',
 } satisfies Partial<ModelRequest>;
 
 export const COMPACT_AT = 90_000;
@@ -44,6 +46,9 @@ export function createContextFeature(options: {
   if (options.maxInputTokens !== undefined && (!Number.isSafeInteger(options.maxInputTokens) || options.maxInputTokens < 1)) throw new Error('maxInputTokens must be a positive integer');
   const projections: { prefix: string; boundary: number; replacement: Anthropic.MessageParam[] }[] = [];
   let version = 0;
+  let promptRatio = 1;
+  let observedEstimate = 0;
+  const promptSize = (request: ModelRequest) => estimateTokens(request) * promptRatio;
 
   function project(request: ModelRequest): ModelRequest {
     let projected = request;
@@ -66,21 +71,25 @@ export function createContextFeature(options: {
     const request = project(original);
     const oversized = estimateTokens(request) > limit;
     force ||= oversized;
-    if (!force && estimateTokens(request) < compactAt) return request;
+    if (!force && promptSize(request) < compactAt) return request;
     const turns = request.messages.flatMap((message, index) => message.role === 'user'
       && (typeof message.content === 'string' || !message.content.some(block => block.type === 'tool_result')) ? [index] : []);
-    let boundary: number;
-    if (force) {
-      // Keep the latest manual turn, or the latest complete tool exchange in a long turn.
-      boundary = turns.at(-1) ?? 0;
-      for (let index = request.messages.length - 1; index > boundary; index--) {
-        const message = request.messages[index];
-        if (message.role === 'assistant' && Array.isArray(message.content)
-          && message.content.some(block => block.type === 'tool_use')) {
-          boundary = index;
-          break;
-        }
+    const latestTurn = turns.at(-1) ?? 0;
+    let latestTool: number | undefined;
+    for (let index = request.messages.length - 1; index > latestTurn; index--) {
+      const message = request.messages[index];
+      if (message.role === 'assistant' && Array.isArray(message.content)
+        && message.content.some(block => block.type === 'tool_use')) {
+        latestTool = index;
+        break;
       }
+    }
+    const longTurn = !force && latestTool !== undefined && latestTool > latestTurn + 1
+      && (turns.length < 3 || promptSize({ ...request, messages: request.messages.slice(latestTurn) }) >= compactAt);
+    let boundary: number;
+    if (force || longTurn) {
+      // Keep the latest manual turn, or the latest complete tool exchange in a long turn.
+      boundary = latestTool ?? latestTurn;
       if (boundary === 0) boundary = request.messages.length;
     } else {
       // Normal compaction preserves the two newest complete manual turns.
@@ -93,10 +102,10 @@ export function createContextFeature(options: {
       && JSON.stringify(request.messages.slice(0, entry.replacement.length)) === JSON.stringify(entry.replacement))) return ensureFit(request);
     const prefix = JSON.stringify(request.messages.slice(0, boundary));
     // Window-aware reduction keeps the exact latest manual task outside summaries.
-    const anchor = options.maxInputTokens !== undefined ? turns.at(-1) : undefined;
+    const anchor = options.maxInputTokens !== undefined || longTurn ? turns.at(-1) : undefined;
     if (oversized && boundary === request.messages.length) return ensureFit(request);
     const history = JSON.stringify(request.messages.slice(0, boundary).filter((_, index) => index !== anchor));
-    if (oversized && history === '[]') return ensureFit(request);
+    if (history === '[]') return ensureFit(request);
     const summaryRequest = (content: string): ModelRequest => ({
       model: request.model,
       max_tokens: summaryTokens,
@@ -117,7 +126,7 @@ export function createContextFeature(options: {
         chunk += character; bytes += size;
       }
       if (!chunk) throw new ContextPausedError('The input allowance cannot fit the next transcript fragment.');
-      const response = await callModel(ensureFit(summaryRequest(lead + chunk)));
+      const response = await asSummary(() => callModel(ensureFit(summaryRequest(lead + chunk))));
       const text = response.content.filter(block => block.type === 'text').map(block => block.text).join('\n').trim();
       if (response.stop_reason !== 'end_turn' || !text) throw new Error('Context summary was incomplete; original history retained');
       summary = text;
@@ -133,6 +142,7 @@ export function createContextFeature(options: {
     const projected = { ...request, messages: [...replacement, ...request.messages.slice(boundary)] };
     if (estimateTokens(projected) >= estimateTokens(request)) return ensureFit(request);
     ensureFit(projected);
+    telemetry('compaction', () => ({ beforeTokens: estimateTokens(request), afterTokens: estimateTokens(projected) }));
     projections.push({ prefix, boundary, replacement });
     version++;
     return projected;
@@ -141,12 +151,21 @@ export function createContextFeature(options: {
   return {
     name: `context:${strategy}`,
     fork: () => createContextFeature(options),
-    beforeModelRequest: (request, callModel) => compact(request, callModel),
+    beforeModelRequest: (request, callModel) => traceSpan('context', {}, () => compact(request, callModel)),
     contextCompactionVersion: () => version,
+    onModelStart(request) {
+      // Summary requests have no tools. Calibrate against ordinary requests as
+      // actually sent, after guidance, skills and transport projections.
+      observedEstimate = request?.tools !== undefined ? estimateTokens(request) : 0;
+    },
+    onUsage(usage) {
+      if (observedEstimate > 0) promptRatio = Math.max(promptRatio, cost(usage).prompt / observedEstimate);
+      observedEstimate = 0;
+    },
     compactContext: (request, callModel) => compact(request, callModel, true),
     transformToolResult(result) {
       if (strategy !== 'own' || typeof result.content !== 'string') return result;
-      return { ...result, content: (options.structuredResults ? fitCommandResult(result.content, maxResult) : undefined) ?? fit(result.content, maxResult) };
+      return { ...result, content: fitCommandResult(result.content, maxResult) ?? fit(result.content, maxResult) };
     },
   };
 }

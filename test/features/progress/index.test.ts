@@ -85,6 +85,16 @@ test('skill projections replacing the earlier manual message do not reset failur
   assert.match(JSON.stringify((await feature.beforeModelRequest!(round(), noModel)).system), /Repeated tool failure/);
 });
 
+test('different display descriptions still diagnose the same failed file read', async () => {
+  const feature = createProgressFeature();
+  const input = request();
+  await feature.beforeModelRequest!(input, noModel);
+  for (const task_description of ['Running the checks', 'Checking the repair']) {
+    await feature.onToolEnd!({ id: 'read', name: 'read_file', input: { path: 'missing.ts', task_description } }, result());
+  }
+  assert.match(JSON.stringify((await feature.beforeModelRequest!(input, noModel)).system), /Repeated tool failure/);
+});
+
 test('bootstrap diagnoses known CLI and ignore mistakes immediately without promoting file contents', async () => {
   const feature = createProgressFeature();
   const input = request(); input.messages[0].content = 'Use $typescript-bootstrap';

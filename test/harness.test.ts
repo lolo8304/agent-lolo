@@ -82,9 +82,12 @@ test('validates round budgets and rejects overlapping turns', async () => {
     assert.throws(() => new AgentHarness({ model: 'test', tools, maxToolRounds, createMessage: async () => response([]) }), /positive safe integer/);
   }
   let finish!: (message: Anthropic.Message) => void;
-  const agent = new AgentHarness({ model: 'test', tools, createMessage: () => new Promise(resolve => { finish = resolve; }) });
+  let started!: () => void;
+  const ready = new Promise<void>(resolve => { started = resolve; });
+  const agent = new AgentHarness({ model: 'test', tools, createMessage: () => { started(); return new Promise(resolve => { finish = resolve; }); } });
   const pending = agent.run('first');
   await assert.rejects(agent.run('second'), /already running/);
+  await ready;
   finish(response([]));
   await pending;
 });
@@ -226,12 +229,12 @@ test('token limit on a text response pauses while preserving the response', asyn
   assert.equal(agent.messages.length, 2);
 });
 
-test('context compaction renews budgets, reports every model call and keeps the full transcript', async () => {
+test('context summaries share the task budget and keep the full transcript', async () => {
   const { createContextFeature } = await import('../src/features/context/index.ts');
   let calls = 0;
   let summaries = 0;
   let usages = 0;
-  const agent = new AgentHarness({ model: 'test', tools: [], maxSteps: 1,
+  const agent = new AgentHarness({ model: 'test', tools: [], maxSteps: 2,
     features: [createContextFeature({ compactAt: 1 }), { name: 'usage', onUsage() { usages++; } }],
     createMessage: async request => {
       calls++;
@@ -320,35 +323,25 @@ test('tool XML retries respect the model step budget', async () => {
 });
 
 
-test('token exhaustion automatically compacts, resets to compressed context and executes pending tools once', async () => {
+test('token exhaustion cannot compact its way into executing pending tools', async () => {
   const { createContextFeature } = await import('../src/features/context/index.ts');
-  let mainCalls = 0;
-  let summaries = 0;
-  let starts = 0;
-  const original = 'Remember ORCHID. ' + 'x'.repeat(60000);
-  const agent = new AgentHarness({ model: 'test', tools, maxTaskTokens: 20000, maxTokens: 1000,
-    initialMessages: [{ role: 'user', content: original }, { role: 'assistant', content: 'Noted' }],
+  let requests = 0, starts = 0;
+  const agent = new AgentHarness({ model: 'test', tools, maxTaskTokens: 20000,
     features: [createContextFeature(), { name: 'observe', onToolStart() { starts++; } }],
-    createMessage: async request => {
-      if (typeof request.system === 'string' && request.system.startsWith('Summarize')) {
-        summaries++;
-        return { ...response([{ type: 'text', text: 'User asked to remember ORCHID.' }]), usage: { input_tokens: 3000, output_tokens: 10 } } as Anthropic.Message;
-      }
-      if (++mainCalls === 1) return { ...response([call('once')], 'tool_use'), usage: { input_tokens: 19990, output_tokens: 10 } } as Anthropic.Message;
-      assert.match(JSON.stringify(request.messages), /ORCHID/);
-      assert.ok(JSON.stringify(request.messages).length < 3000);
-      assert.ok(request.max_tokens > 0);
-      return response([{ type: 'text', text: 'done' }]);
+    createMessage: async () => {
+      requests++;
+      if (requests > 4) throw new Error('fixture detected unbounded recovery');
+      return { ...response([call('pending')], 'tool_use'), usage: { input_tokens: 19990, output_tokens: 10 } } as Anthropic.Message;
     },
   });
-  assert.equal((await agent.run('calculate 2 + 3')).stop_reason, 'end_turn');
-  assert.equal(mainCalls, 2);
-  assert.equal(summaries, 1);
-  assert.equal(starts, 1);
-  assert.equal(agent.messages[0].content, original);
-  assert.equal((agent.messages[4].content as Anthropic.ToolResultBlockParam[])[0].is_error, undefined);
+  await assert.rejects(agent.run('calculate ' + 'x'.repeat(12000)), /task token limit/);
+  assert.equal(requests, 1);
+  assert.equal(starts, 0);
+  const results = agent.messages.at(-1)!.content as Anthropic.ToolResultBlockParam[];
+  assert.equal(results.length, 1);
+  assert.equal(results[0].tool_use_id, 'pending');
+  assert.equal(results[0].is_error, true);
 });
-
 
 test('failed automatic compaction preserves complete tool blocks and stops without execution', async () => {
   const { createContextFeature } = await import('../src/features/context/index.ts');
@@ -373,30 +366,26 @@ test('failed automatic compaction preserves complete tool blocks and stops witho
   }
 });
 
-test('successful compaction renews steps and tool rounds until the task finishes', async () => {
+test('successful repeated compactions cannot renew model step or tool round limits', async () => {
   const { createContextFeature } = await import('../src/features/context/index.ts');
-  let calls = 0;
-  let summaries = 0;
-  let starts = 0;
-  const agent = new AgentHarness({ model: 'test', tools, maxSteps: 1, maxToolRounds: 1,
-    features: [createContextFeature(), { name: 'observe', onToolStart() { starts++; } }],
-    createMessage: async request => {
-      if (typeof request.system === 'string' && request.system.startsWith('Summarize')) {
-        summaries++;
-        return response([{ type: 'text', text: 'Continue calculating. Earlier calculations succeeded.' }]);
-      }
-      calls++;
-      return calls <= 3 ? response([call(`once-${calls}`)], 'tool_use') : response([{ type: 'text', text: 'done' }]);
-    },
-  });
-  await agent.run('Complete three calculations. ' + 'x'.repeat(12000));
-  assert.equal(calls, 4);
-  assert.equal(starts, 3);
-  assert.ok(summaries >= 3);
-  const results = agent.messages.flatMap(message => Array.isArray(message.content)
-    ? message.content.filter(block => block.type === 'tool_result') : []);
-  assert.equal(results.length, 3);
-  assert.ok(results.every(result => result.type === 'tool_result' && !result.is_error));
+  for (const [maxSteps, maxToolRounds, expectedCalls, expectedTools] of [[4, 10, 4, 2], [25, 2, 2, 2]]) {
+    let calls = 0, starts = 0;
+    const agent = new AgentHarness({ model: 'test', tools, maxSteps, maxToolRounds,
+      features: [createContextFeature({ compactAt: 1000 }), { name: 'observe', onToolStart() { starts++; } }],
+      createMessage: async request => {
+        calls++;
+        if (calls > 8) throw new Error('fixture detected unbounded recovery');
+        if (typeof request.system === 'string' && request.system.startsWith('Summarize')) return response([{ type: 'text', text: 'Earlier calculation succeeded; continue.' }]);
+        return response([{ type: 'text', text: 'x'.repeat(5000) }, call(`once-${calls}`)], 'tool_use');
+      },
+    });
+    await assert.rejects(agent.run('Complete calculations.'), /(?:model step|tool round) limit/);
+    assert.equal(calls, expectedCalls);
+    assert.equal(starts, expectedTools);
+    const results = agent.messages.flatMap(message => Array.isArray(message.content) ? message.content.filter(block => block.type === 'tool_result') : []);
+    assert.equal(results.length, maxSteps === 4 ? 3 : 2);
+    assert.equal(results.filter(result => result.type === 'tool_result' && !result.is_error).length, expectedTools);
+  }
 });
 
 test('each tool result is persisted before the next tool starts and survives a later model failure', async () => {

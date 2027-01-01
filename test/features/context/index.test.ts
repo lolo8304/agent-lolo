@@ -154,6 +154,90 @@ test('request window compacts a long single turn before inference and preserves 
   await feature.beforeModelRequest!(original, async () => assert.fail('Reuse cached summary'));
 });
 
+test('normal threshold compacts a long tool-driven turn before budget exhaustion and reuses its summary', async () => {
+  const feature = createContextFeature({ compactAt: 1000, summaryTokens: 100 });
+  const task = 'Repair ORCHID, preserve the public API, and run the tests.';
+  const original: ModelRequest = { model: 'test', max_tokens: 100, messages: [
+    { role: 'user', content: task },
+    { role: 'assistant', content: [{ type: 'tool_use', id: 'old', name: 'read_file', input: {} }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'old', content: 'old source '.repeat(1500) }] },
+    { role: 'assistant', content: [{ type: 'tool_use', id: 'latest', name: 'bash', input: {} }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'latest', content: 'current test diagnostic' }] },
+  ] };
+  const before = structuredClone(original);
+  let calls = 0;
+  const summarize: ModelCall = async input => {
+    calls++;
+    assert.doesNotMatch(input.messages[0].content as string, /Repair ORCHID, preserve/);
+    return response('Old source inspected. Tests still need repair.');
+  };
+  const compacted = await feature.beforeModelRequest!(original, summarize);
+  assert.equal(calls, 1);
+  assert.ok(estimateTokens(compacted) < 1000);
+  assert.ok(compacted.messages.some(message => message.content === task));
+  assert.deepEqual(compacted.messages.slice(-2), original.messages.slice(-2));
+  assert.deepEqual(original, before);
+  for (let index = 0; index < 3; index++) {
+    original.messages.push(
+      { role: 'assistant', content: [{ type: 'tool_use', id: `next-${index}`, name: 'bash', input: {} }] },
+      { role: 'user', content: [{ type: 'tool_result', tool_use_id: `next-${index}`, content: 'small result' }] },
+    );
+    await feature.beforeModelRequest!(original, summarize);
+  }
+  assert.equal(calls, 1, 'small growth must reuse the saved projection');
+});
+
+test('reported prompt usage triggers compaction when the byte estimate undercounts model tokens', async () => {
+  const feature = createContextFeature({ compactAt: 5000, summaryTokens: 100 });
+  const original: ModelRequest = { model: 'test', max_tokens: 100, tools: [], messages: [
+    { role: 'user', content: 'Preserve the exact API and fix the tests.' },
+    { role: 'assistant', content: [{ type: 'tool_use', id: 'old', name: 'read_file', input: {} }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'old', content: 'code '.repeat(1500) }] },
+    { role: 'assistant', content: [{ type: 'tool_use', id: 'new', name: 'bash', input: {} }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'new', content: 'current failure' }] },
+  ] };
+  assert.ok(estimateTokens(original) < 5000);
+  assert.equal(await feature.beforeModelRequest!(original, async () => assert.fail('Below threshold before observed usage')), original);
+  await feature.onModelStart?.(original);
+  await feature.onUsage?.({ input_tokens: 6000, output_tokens: 10, cache_read_input_tokens: 1000 } as Anthropic.Usage);
+  let calls = 0;
+  const compacted = await feature.beforeModelRequest!(original, async () => { calls++; return response('Older code inspected; tests still fail.'); });
+  assert.equal(calls, 1);
+  assert.ok(estimateTokens(compacted) < estimateTokens(original));
+  assert.ok(compacted.messages.some(message => message.content === original.messages[0].content));
+});
+
+test('an 82-request single-task replay reduces total prompt usage with only occasional summaries', async () => {
+  async function replay(strategy: 'none' | 'own') {
+    const feature = createContextFeature({ strategy, compactAt: 40000, summaryTokens: 100 });
+    const original: ModelRequest = { model: 'fixture', max_tokens: 100, tools: [], messages: [{ role: 'user', content: 'Inspect the project and implement the requested tests.' }] };
+    let tokens = 0, summaries = 0;
+    for (let step = 0; step < 82; step++) {
+      const active = await feature.beforeModelRequest!(original, async input => {
+        summaries++;
+        const usage = { input_tokens: estimateTokens(input) * 2, output_tokens: 20 } as Anthropic.Usage;
+        tokens += usage.input_tokens + usage.output_tokens;
+        await feature.onModelStart?.(input);
+        await feature.onUsage?.(usage);
+        return response('Earlier inspection steps completed. Continue the remaining work.');
+      });
+      const usage = { input_tokens: estimateTokens(active) * 2, output_tokens: 20 } as Anthropic.Usage;
+      tokens += usage.input_tokens + usage.output_tokens;
+      await feature.onModelStart?.(active);
+      await feature.onUsage?.(usage);
+      original.messages.push(
+        { role: 'assistant', content: [{ type: 'tool_use', id: `step-${step}`, name: 'inspect', input: {} }] },
+        { role: 'user', content: [{ type: 'tool_result', tool_use_id: `step-${step}`, content: `observation ${step}: ` + 'code '.repeat(600) }] },
+      );
+    }
+    return { tokens, summaries };
+  }
+  const withoutCompaction = await replay('none');
+  const compacted = await replay('own');
+  assert.ok(compacted.tokens < withoutCompaction.tokens * 0.7, 'count summary requests too: compaction must reduce overall token work');
+  assert.ok(compacted.summaries > 0 && compacted.summaries <= 6, 'summaries must not repeat on every tool round');
+});
+
 test('a task that cannot fit pauses without summarizing away the user requirements', async () => {
   const feature = createContextFeature({ maxInputTokens: 500 });
   const original: ModelRequest = { model: 'test', max_tokens: 100, messages: [{ role: 'user', content: 'requirement '.repeat(1000) }] };

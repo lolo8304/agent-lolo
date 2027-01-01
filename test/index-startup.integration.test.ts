@@ -8,7 +8,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-test('CLI sends a prompt to the configured endpoint and exits', { timeout: 10000 }, async () => {
+for (const flag of [undefined, '--command', '-c']) {
+test(`CLI sends ${flag ?? 'interactive'} prompt to the configured endpoint and exits`, { timeout: 10000 }, async () => {
+  const prompts: string[] = [];
   const server = createServer(async (request, response) => {
     if (request.url === '/api/tags') {
       response.setHeader('content-type', 'application/json');
@@ -18,6 +20,8 @@ test('CLI sends a prompt to the configured endpoint and exits', { timeout: 10000
     if (request.url === '/api/generate') { request.resume(); response.end(JSON.stringify({ done: true })); return; }
     let body = '';
     for await (const chunk of request) body += chunk;
+    const payload = JSON.parse(body);
+    prompts.push(payload.messages.at(-1).content);
     response.setHeader('content-type', 'application/json');
     modelResponse(response, { id: 'msg_test', model: 'test', content: [{ type: 'text', text: 'CLI works' }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } }, JSON.parse(body).stream === true);
   });
@@ -25,9 +29,9 @@ test('CLI sends a prompt to the configured endpoint and exits', { timeout: 10000
   const address = server.address();
   assert.ok(address && typeof address !== 'string');
   const directory = await mkdtemp(join(tmpdir(), 'agent-cli-'));
-  const child = spawn(process.execPath, [fileURLToPath(new URL('../src/index.ts', import.meta.url))], {
+  const child = spawn(process.execPath, [fileURLToPath(new URL('../src/index.ts', import.meta.url)), ...(flag ? [flag, 'hello'] : [])], {
     cwd: directory,
-    env: { ...process.env, HARNESS_HOME: join(directory, '.harness'), MODEL: 'cli-test', VERBOSE: '0', OLLAMA_BASE_URL: `http://127.0.0.1:${address.port}` },
+    env: { ...process.env, HARNESS_HOME: join(directory, '.harness'), MODEL: 'cli-test', VERBOSE: '0', SKILLS: '0', OLLAMA_BASE_URL: `http://127.0.0.1:${address.port}` },
     stdio: ['pipe', 'pipe', 'pipe'],
   });
   let output = '';
@@ -36,7 +40,7 @@ test('CLI sends a prompt to the configured endpoint and exits', { timeout: 10000
   let exiting = false;
   child.stdout.on('data', chunk => {
     output += chunk;
-    if (!asked && output.includes('you> ')) {
+    if (!flag && !asked && output.includes('you> ')) {
       asked = true;
       child.stdin.write('hello\n');
     }
@@ -54,12 +58,16 @@ test('CLI sends a prompt to the configured endpoint and exits', { timeout: 10000
     assert.equal(code, 0, errors);
     assert.match(output, /Local agent: cli-test/);
     assert.match(output, /agent> CLI works/);
+    assert.deepEqual(prompts, ['hello']);
+    if (flag) assert.match(output, /input> hello/);
   } finally {
     child.kill();
     await rm(directory, { recursive: true, force: true });
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
   }
 });
+
+}
 
 test('CLI warns when approvals are off and fails before prompting if Ollama is unavailable', async () => {
   const { spawnSync } = await import('node:child_process');

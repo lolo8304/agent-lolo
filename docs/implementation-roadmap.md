@@ -1,5 +1,7 @@
 # Implementation roadmap: harness and guardrails
 
+For the 1 January 2027 pong-react incident, see the [session analysis](pong-react-session-analysis-2027-01-01.md) and its [ordered reliability action plan](pong-react-reliability-action-plan.md). That plan provides incident-specific priorities, dependencies and acceptance criteria; see the [P0 delivery record](p0-coding-session-implementation.md) for implemented scope and validation; other actions remain planned.
+
 Status: broader proposal with a small-model optimization increment implemented; see [implementation and boundaries](local-small-model-optimization.md) and [evaluation](optimization-evaluation.md). The remaining roadmap items are proposals.
 Review baseline: [commit 6dfabbc](https://github.com/lolo8304/agent-lolo/tree/6dfabbca9a65da11cf7baa5f729ee7bfa7fb0f47). The repository has changed since this review; reassess each item against current code and tests before implementation.
 

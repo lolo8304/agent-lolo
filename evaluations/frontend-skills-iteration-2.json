@@ -1,0 +1,98 @@
+{
+  "kind": "frontend-skill-evaluation",
+  "scope": "Combined design review; no generated application or browser interaction was executed. Automated checks screen for coverage; semantic review is required.",
+  "explicit": [
+    {
+      "name": "react",
+      "fullBodyDelivered": true
+    },
+    {
+      "name": "nodejs",
+      "fullBodyDelivered": true
+    },
+    {
+      "name": "typescript-patterns",
+      "fullBodyDelivered": true
+    },
+    {
+      "name": "tailwindcss",
+      "fullBodyDelivered": true
+    },
+    {
+      "name": "react-uiux",
+      "fullBodyDelivered": true
+    }
+  ],
+  "live": {
+    "checks": {
+      "react": true,
+      "nodejs": true,
+      "typescript": true,
+      "tailwindcss": true,
+      "uiux": true
+    },
+    "passed": true,
+    "model": "qwen3.5:9b",
+    "loaded": [
+      "skill-react.md",
+      "skill-nodejs.md",
+      "skill-typescript-patterns.md",
+      "skill-tailwindcss.md",
+      "skill-react-uiux.md"
+    ],
+    "calls": [
+      {
+        "name": "read_skill",
+        "input": {
+          "name": "react"
+        },
+        "error": false
+      },
+      {
+        "name": "read_skill",
+        "input": {
+          "name": "nodejs"
+        },
+        "error": false
+      },
+      {
+        "name": "read_skill",
+        "input": {
+          "name": "typescript-patterns"
+        },
+        "error": false
+      },
+      {
+        "name": "read_skill",
+        "input": {
+          "name": "tailwindcss"
+        },
+        "error": false
+      },
+      {
+        "name": "read_skill",
+        "input": {
+          "name": "react-uiux"
+        },
+        "error": false
+      }
+    ],
+    "fullBodiesDelivered": [
+      "react",
+      "nodejs",
+      "typescript-patterns",
+      "tailwindcss",
+      "react-uiux"
+    ],
+    "allFiveLoaded": true,
+    "answer": "# Design Review: Concrete Fixes\n\n## React (Components & State)\n\n1. **List Keys**: Replace `Math.random()` or index keys with stable domain UUIDs assigned once at record creation. Example: `<React.Fragment key={record.id} />` where `id` is a domain-provided, never-changed string.\n\n2. **Props in State**: Derive display values during rendering instead of copying props into state. Only lift state when multiple components must share it. If a subscription requires local caching, the effect must return the cleanup function that cancels that same subscription.\n\n3. **Effect Cleanup**: Every `useEffect` that creates a subscription, timer, or external connection must register a cleanup. Use dependencies to prevent stale references; do not omit cleanup.\n\n4. **State Model**: Replace `{ loading: bool, success: bool, error: bool }` with discriminated union:\n```ts\ntype Status = \n  | { status: 'loading' }\n  | { status: 'success'; data: T }\n  | { status: 'error'; message: string }\n```\n\n## Node.js (API Endpoint)\n\n1. **JSON Validation**: Do not cast `request.body` to your domain type. Accept `{ unknown }: any`, validate with schema parser, and only after success create the typed object from validated fields. TypeScript types are compile-time contracts; they do not validate untrusted HTTP input at runtime.\n\n2. **Ownership Check**: Client-provided `ownerId` is untrusted even if format-correct. Derive the acting user from server-side authentication, load the resource, and verify that `resource.ownerId === authenticatedUser.id` before allowing operations. This prevents cross-tenant data access.\n\n3. **Async Boundaries**: Await all owned work on the request path. Do not fire-and-forget background jobs. If long-running work is unavoidable, queue it with bounded concurrency (worker pool or rate limit), pass an `AbortSignal` to allow cancellation, and await the queued job before responding.\n\n4. **Response Shape**: Return errors as typed objects, not generic strings. Include status codes consistently; document success/failure shapes in OpenAPI or equivalent.\n\n## TypeScript (Types & Contracts)\n\n1. **External Input**: Accept `unknown`, narrow after validation. Example: `const validated = validateInput(request.body); if (!validated) return { status: 'error', message };`\n2. **State Model**: Use discriminated unions for mutually exclusive states; never three independent booleans. Show all variants in a switch with a `never` check to prove exhaustiveness.\n3. **Transport Models**: Keep JSON transport shapes separate from runtime objects (Date, Map, class instances). Convert at boundaries only when necessary.\n\n## Tailwind CSS (Styling)\n\n1. **Class Names**: Use static complete class strings instead of `${color}-500` interpolation. Maintain theme tokens; do not accumulate arbitrary utilities or invent abstractions for every variant.\n2. **Fixed Heights**: Avoid `h-64`, `min-h-[300px]` that clip text. Let content drive height (`max-w-full`) and wrap with a bounded container only where overflow must be hidden (e.g., table wrapper).\n\n## UI/UX (Navigation & Layout)\n\n1. **Cards vs Tables**: Replace tall stacks of repeated cards with horizontal comparison tables for related records. Put search, filters, counts in a compact toolbar; paginate rather than render all rows at once.\n\n2. **Tab Navigation**: Tabs must be router-driven state, not local React state. Encode the selected tab/resource/filter in the URL (path segments or query params). Router derives selection from URL; no `setInterval` or history.replaceState calls should interfere with this.\n\n3. **Deep Links & Back/Forward**: Every page and nested view needs a stable URL that survives reload and can be opened directly. On initial load, parse and validate the URL; on navigation, push a new entry for deliberate changes (not typing/search), replace only for canonicalization or transient edits. Verify that direct link entry \u2192 render matches what Back/Forward shows after navigating from there.\n\n4. **Page Structure**: Put title, context, primary action in a compact header. Use restrained spacing (8\u201312px within groups, 16\u201324px between sections). Remove descriptions that repeat headings; keep labels for unfamiliar icon actions only.\n\n## Verification Checklist\n\n- [ ] List keys are stable domain UUIDs, never regenerated per render\n- [ ] No derived prop copied into local state without necessity\n- [ ] All effects have cleanup functions tied to their actual dependencies\n- [ ] Node endpoint validates input at runtime; ownership verified from server auth\n- [ ] Async work awaited or queued with bounded concurrency and cancellation signal\n- [ ] External input accepted as `unknown`, narrowed after validation, not `any`\n- [ ] State uses discriminated union instead of three booleans\n- [ ] Tab state lives in URL; router drives selection; Back/Forward works predictably\n- [ ] No fixed-height containers that hide text; content-driven height where appropriate"
+  },
+  "review": {
+    "overall": "failed",
+    "findings": [
+      "Node review used Accept { unknown }: any and confused rate limits with concurrency limits.",
+      "Tailwind review suggested max-w-full as a height fix and hidden table overflow; min-height alone does not clip.",
+      "UI/UX review restricted labels to unfamiliar icons instead of preserving form labels and control names."
+    ]
+  }
+}

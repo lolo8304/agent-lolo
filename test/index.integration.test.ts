@@ -76,7 +76,12 @@ for (const mode of ['off', 'simple', 'strict'] as const) {
         session.send(answer!);
         assert.equal(await session.nextPrompt(afterPrompt), 'user', `${mode}/${key}: tool asked twice or failed to complete`);
       }
-      assert.match(session.text.slice(start), new RegExp(`MODEL_ACK:${key}`));
+      const observed = fixture.results.get(key);
+      if (observed?.is_error || key.startsWith('delete-')) {
+        assert.match(session.text.slice(start), /Task blocked/);
+        assert.match(session.text.slice(start), /Next action/);
+        assert.doesNotMatch(session.text.slice(start), new RegExp(`MODEL_ACK:${key}`));
+      } else assert.match(session.text.slice(start), new RegExp(`MODEL_ACK:${key}`));
       assert.deepEqual(fixture.errors, []);
       return fixture.results.get(key);
     };
@@ -110,9 +115,10 @@ for (const mode of ['off', 'simple', 'strict'] as const) {
         }
         const allowed = await turn(`read-${source}-allowed`, mode === 'off' ? 'user' : 'approval', '1');
         assert.equal(allowed?.is_error, undefined);
-        const contents = JSON.parse(allowed?.content as string);
-        assert.equal(contents.content, marker);
-        assert.equal(contents.path, protectedFile);
+        const displayed = allowed?.content as string;
+        const metadata = JSON.parse(displayed.split('\n')[0].slice('File read metadata: '.length));
+        assert.equal(metadata.path, protectedFile);
+        assert.ok(displayed.endsWith(`\n${marker}\n` + '```'));
       }
 
       // No deletion side effects before the prompt or after deny/invalid always choices.

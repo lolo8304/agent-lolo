@@ -8,6 +8,50 @@ function response(content: unknown[], stop_reason = 'end_turn'): Anthropic.Messa
   return { content, stop_reason } as Anthropic.Message;
 }
 
+test('agent rejects invalid model request deadlines before connecting', () => {
+  const previous = process.env.MODEL_TIMEOUT_MS;
+  try {
+    for (const value of ['', '0', '-1', 'NaN', 'Infinity', '1.5', '2147483648']) {
+      process.env.MODEL_TIMEOUT_MS = value;
+      assert.throws(() => new Agent(), /MODEL_TIMEOUT_MS/);
+    }
+  } finally {
+    if (previous === undefined) delete process.env.MODEL_TIMEOUT_MS;
+    else process.env.MODEL_TIMEOUT_MS = previous;
+  }
+});
+
+test('duplicate reads shrink outgoing context while fresh execution, edits and saved history remain intact', async () => {
+  const { defineTool } = await import('../src/tools/command.ts');
+  const { z } = await import('zod');
+  const first = JSON.stringify({ path: '/fixture/app.ts', content: 'original '.repeat(100) });
+  const changed = JSON.stringify({ path: '/fixture/app.ts', content: 'updated '.repeat(100) });
+  let reads = 0, requests = 0, approvals = 0, edited = false;
+  const read = defineTool({ name: 'read_file', description: 'Read fixture', permission: 'read', schema: z.object({ path: z.string() }), run() { reads++; return edited ? changed : first; } });
+  const edit = defineTool({ name: 'edit_file', description: 'Edit fixture', permission: 'write', schema: z.object({ path: z.string() }), run() { edited = true; return 'edited'; } });
+  const agent = new Agent({ model: 'test', tools: [read, edit], skills: false, phases: false, contextStrategy: 'none',
+    features: [{ name: 'guidance:agent.md', authorizeTool() { approvals++; return true; } }],
+    createMessage: async request => {
+      requests++;
+      const text = JSON.stringify(request.messages);
+      if (requests === 3 || requests === 5) {
+        assert.equal(text.split('original ').length - 1, 100);
+        assert.match(text, /Identical file read omitted/);
+      }
+      if (requests === 5) {
+        assert.equal(text.split('updated ').length - 1, 100);
+        return response([{ type: 'text', text: 'done' }]);
+      }
+      return response([{ type: 'tool_use', id: `call-${requests}`, name: requests === 3 ? 'edit_file' : 'read_file', input: { path: '/fixture/app.ts' } }], 'tool_use');
+    },
+  });
+  await agent.runAgent('inspect, verify and edit');
+  assert.equal(reads, 3);
+  assert.equal(approvals, 4);
+  assert.equal(JSON.stringify(agent.messages).split('original ').length - 1, 200);
+  assert.equal(JSON.stringify(agent.messages).split('updated ').length - 1, 100);
+});
+
 test('agent composes model, tools, features, and persistent history', async () => {
   const text: string[] = [];
   let count = 0;

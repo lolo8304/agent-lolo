@@ -28,7 +28,7 @@ export function createConsoleFeature(options: {
   return {
     name: 'console',
     onContextCompacted(counters) {
-      write(`${style.yellow(`context> compressed; counters reset: ~${counters.tokens} tokens, ${counters.steps} steps, ${counters.toolRounds} tool rounds.`)}\n`);
+      write(`${style.yellow(`context> compressed: ~${counters.tokens} context tokens; task totals: ${counters.steps} model calls, ${counters.toolRounds} tool rounds.`)}\n`);
     },
     onContextAdded(addition) {
       if (verbosity() >= 1) {

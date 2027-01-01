@@ -13,7 +13,7 @@ Install the tools for the workflows you intend to use and make their executables
 | **Bash at `/bin/bash`** | Required for the harness's `bash` tool. Your interactive shell can still be zsh. | `/bin/bash --version` |
 | **Git** | Cloning this repository, Git tools and bootstrap workflows. | `git --version` |
 | **ripgrep (`rg`)** | Recommended for repository searches and shell workflows that invoke `rg`; not required for core startup. | `rg --version` |
-| **Python 3 (`python3`)** | Bash tasks that use Python snippets; not required for core startup. | `python3 --version` |
+| **Python 3 (`python3`)** | `run_python` and Bash tasks using Python; not required for core startup. | `python3 --version` |
 | **GitHub CLI (`gh`)** | GitHub tools and authenticated `git_push`. Browser login is initiated by the harness when needed. | `gh --version` |
 | **Kubernetes CLI (`kubectl`)**, kubeconfig and its existing login/exec plugin | Kubernetes tools. Configure the intended context and install its provider-specific authentication plugin first; supported authentication uses exec plugins. | `kubectl version --client` and `kubectl config current-context` |
 
@@ -107,11 +107,15 @@ Keep this checkout available; reinstall after moving it.
 
 ```sh
 agent-lolo --help
+agent-lolo --command "Explain this repository"
+agent-lolo -c "Fix the failing tests"
 agent-lolo --profile local-small --model qwen3.5:9b --guard-rails strict
 agent-lolo --streaming -v
 agent-lolo --list
 agent-lolo -s <uuid>
 ```
+
+`--command "<text>"` (or `-c "<text>"`) submits the first prompt automatically after startup, then keeps the interactive session open. Combine it with `-s <uuid>` to continue a saved session.
 
 **Enter** submits; **Shift+Enter** adds a newline. **Option+L** opens sessions, **Option+M** selects and saves a model, and **Option+V** cycles verbosity at the prompt or during an active turn (except approval prompts). Use `/exit`, Ctrl+D or Ctrl+C to quit. Extended shortcuts depend on terminal key reporting.
 
@@ -150,6 +154,7 @@ Unit tests reject real timers and known external-input APIs throughout executed 
 - [Detailed README](docs/readme-detailed.md): full configuration, sessions, shortcuts, tools, authentication and security boundaries.
 - [Line-based file tools](docs/readme-detailed.md#read-specific-lines): inspect numbered ranges and replace a line with an expected-text check.
 - [Architecture](agent.md), [extension workflows](docs/skills.md), and [contributor instructions](docs/AGENTS.md).
+- [Pong-react session analysis](docs/pong-react-session-analysis-2027-01-01.md) and [prioritized reliability action plan](docs/pong-react-reliability-action-plan.md).
 - [Security review](docs/security_best_practices_report.md).
 - [GitHub repository](https://github.com/lolo8304/agent-lolo).
 
@@ -173,11 +178,19 @@ individual streamed tokens. New sessions appear after their first nonempty assis
 subsequent responses and individual tool results are checkpointed immediately. Hidden thinking is available only if recorded; redacted blocks stay redacted.
 Intermediate checkpoints replaced between polls cannot be recovered.
 
-With the default `CONTEXT_STRATEGY=own`, reaching `MAX_TOKENS`, `MAX_STEPS` or `MAX_TOOL_ROUNDS` automatically summarizes older context and continues. The active token counter resets to the estimated compressed request size, including system instructions and tools. The full session transcript stays intact. Every successful new compaction also resets the step and tool-round counters and prints a yellow `context> compressed; counters reset: ~N tokens, 0 steps, 0 tool rounds.` notice, including at `VERBOSE=0`. Reusing a cached summary does not reset counters. Recovery summary calls may pass exhausted limits and still report usage. If compaction fails or cannot fit within the allowance, the agent pauses with its history preserved. `none` retains limit pauses.
+With `CONTEXT_STRATEGY=own`, context compaction reduces outgoing requests while retaining the complete transcript. Compaction never refunds task tokens, model steps or tool rounds; summaries and retries consume the same cumulative allowance. At a limit the agent pauses with results preserved. Each new manual prompt starts a fresh task budget. The CLI also enforces `MAX_TASK_MS=300000` (five minutes), including approval waits and phase work; a deadline cancels pending requests and managed commands. Programmatic callers can set `maxTaskMs` explicitly.
+
+Use `run_python` and `run_javascript` for inline programs with syntax validation before execution, literal arguments and a shared 20-second deadline. JavaScript supports explicit ESM/CommonJS modes. See [script runner inputs, examples and limits](docs/script-runners.md).
+
+Use `run_check` for tests, type checks and builds: pass an executable, literal argument array, working directory and stable target name. It captures the actual exit status and both output streams, enforces at most 20 seconds, and reports passed/failed/timed_out/cancelled. A successful command is not proof that tests were discovered. Bash checks syntax before execution, enables pipefail and rejects the incident's malformed heredoc closing form. Both profiles stop after three failed verification attempts or three repeated identical tool failures by default (`MAX_REPEATED_FAILURES`). Successful edits do not renew that allowance.
 
 Permission prompts remember “always” and “deny” for identical calls in the current process, keyed by a SHA-256 hash of the tool, arguments, working directory and protected-file details. “Once” asks again; deletion always needs fresh confirmation.
 
 Saved summaries are reused before checking `COMPACT_AT`; ordinary tool rounds below that threshold do not trigger another summary. Later compactions use the prior summary plus newer history, while `context.json` retains the complete transcript. `SUMMARY_TOKENS=1024` controls the summary output cap (programmatic `summaryTokens`); summaries are instructed to aim below that cap. Lower values such as `768` can compress further, with less room for detail. System instructions, tool definitions and the preserved recent exchange still occupy context.
+
+## Session timing and usage
+
+Run `agent-lolo --telemetry <session-uuid>` to inspect model/tool/approval/checkpoint/skills time, token growth, retries, summaries, selected skills and effective configuration. Reports work without Ollama and mark missing historical metrics as unavailable. Metadata is stored separately from transcripts, bounded to 8 MiB per session, with no prompt/tool payloads. Set `TELEMETRY=0` to disable future recording. See [telemetry fields, privacy and timing limits](docs/session-telemetry.md).
 
 ## Small local models
 
@@ -194,3 +207,5 @@ Skill catalog entries now show whether guidance is already loaded for the curren
 ### Trusted workflow completion
 
 Programmatic callers can pass `workflow: { verify(context) { /* trusted postconditions */ } }` to `Agent`. Checks inspect a snapshot of retained results; after they succeed, the next budgeted model request offers no tools. Unexpected final tool calls are blocked, checkpointed and scored as failures. Skill evaluations enable this contract for their explicitly defined workflow. Ordinary tasks remain model-led unless the application supplies completion checks. See [the completion contract](docs/standard-skill-completion-plan.md).
+
+Task progress: [AL-06 scope, evidence and completion contract](docs/task-progress.md). CLI supports `--task-mode auto|analysis|verify|change`.

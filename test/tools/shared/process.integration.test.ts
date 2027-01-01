@@ -28,3 +28,49 @@ test('timeouts terminate programs that ignore SIGTERM instead of waiting indefin
   await assert.rejects(runProcess(process.execPath, ['-e', 'process.on("SIGTERM",()=>{});setTimeout(()=>process.exit(0),400)'], { timeoutMs: 80 }), /timed out/);
   assert.ok(Date.now() - started < 300, 'Runner must return near its deadline, not after the program exits itself');
 });
+
+test('cancellation waits for inherited descendant pipes to close instead of leaving the child running', { timeout: 5000 }, async () => {
+  const { captureProcess } = await import('../../../src/tools/shared/process.ts');
+  const controller = new AbortController();
+  const started = Date.now();
+  const result = await captureProcess(process.execPath, ['-e', `
+    const { spawn } = require('node:child_process');
+    spawn(process.execPath, ['-e', 'setTimeout(()=>{},2500)'], { stdio: ['ignore', 1, 2] });
+    process.stderr.write('ready');
+    setInterval(()=>{},100);
+  `], { signal: controller.signal, onStderr: () => controller.abort() });
+  assert.equal(result.status, 'cancelled');
+  assert.equal(result.signal, 'SIGKILL');
+  assert.match(result.stderr, /ready/);
+  assert.ok(Date.now() - started < 1500, 'the descendant must not hold captured pipes open until its natural exit');
+});
+
+test('captured Unicode output respects the byte allowance when the process exceeds its limit', async () => {
+  const { captureProcess } = await import('../../../src/tools/shared/process.ts');
+  const result = await captureProcess(process.execPath, ['-e', 'process.stdout.write("🌍".repeat(600000))']);
+  assert.equal(result.status, 'failed');
+  assert.match(result.error!, /output limit/);
+  assert.ok(Buffer.byteLength(result.stdout) <= 1024 * 1024);
+});
+
+test('an escaped descendant cannot hold a cancelled task open through inherited output pipes', { timeout: 5000 }, async () => {
+  const { captureProcess } = await import('../../../src/tools/shared/process.ts');
+  const controller = new AbortController();
+  let descendant: number | undefined;
+  const started = Date.now();
+  try {
+    const result = await captureProcess(process.execPath, ['-e', `
+      const { spawn } = require('node:child_process');
+      const child = spawn(process.execPath, ['-e', 'setTimeout(()=>{},2000)'], { detached: true, stdio: ['ignore', 1, 2] });
+      process.stderr.write('descendant:' + child.pid);
+      setInterval(()=>{},100);
+    `], { signal: controller.signal, onStderr: text => {
+      const match = /descendant:(\d+)/.exec(text);
+      if (match) { descendant = Number(match[1]); controller.abort(); }
+    } });
+    assert.equal(result.status, 'cancelled');
+    assert.ok(Date.now() - started < 1500, 'closing owned pipes must not wait for an escaped process to exit');
+  } finally {
+    if (descendant) { try { process.kill(descendant, 'SIGKILL'); } catch { /* Fixture already exited. */ } }
+  }
+});

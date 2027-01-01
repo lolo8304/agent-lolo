@@ -61,7 +61,7 @@ test('yellow context notices report new and changed files without repeating on t
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-test('compaction and counter resets are announced once in quiet mode without entering history', async () => {
+test('compaction is announced once without renewing exhausted budgets in quiet mode without entering history', async () => {
   const { createContextFeature } = await import('../../../src/features/context/index.ts');
   for (const recovery of [false, true]) {
     const output: string[] = [];
@@ -83,11 +83,14 @@ test('compaction and counter resets are announced once in quiet mode without ent
         return response([{ type: 'text', text: 'done' }]);
       },
     });
-    await harness.run('Calculate');
+    if (recovery) await assert.rejects(harness.run('Calculate'), /task token limit/);
+    else await harness.run('Calculate');
     const notices = output.filter(line => line.includes('context> compressed'));
-    assert.equal(notices.length, 1);
-    assert.match(notices[0], /counters reset: ~\d+ tokens, 0 steps, 0 tool rounds/);
-    assert.doesNotMatch(notices[0], /\u001b/);
+    assert.equal(notices.length, recovery ? 0 : 1);
+    if (!recovery) {
+      assert.match(notices[0], /compressed: ~\d+ context tokens; task totals: 1 model calls, 0 tool rounds/);
+      assert.doesNotMatch(notices[0], /\u001b/);
+    }
     assert.equal(harness.messages[0].content, original);
     assert.doesNotMatch(JSON.stringify(harness.messages), /counters reset|context> compressed/);
   }

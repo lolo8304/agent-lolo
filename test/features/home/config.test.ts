@@ -77,7 +77,8 @@ test('missing config is optional and duplicate paths load once; linked configs a
   const root = await mkdtemp(join(tmpdir(), 'harness-config-missing-'));
   try {
     const home = join(root, '.harness');
-    assert.deepEqual(await loadConfiguration(home, root), { loaded: [], project: join(home, '.env') });
+    assert.deepEqual((await loadConfiguration(home, root)).loaded, []);
+    assert.equal((await loadConfiguration(home, root)).project, join(home, '.env'));
     await mkdir(home);
     await writeFile(join(home, '.env'), '# defaults only');
     assert.deepEqual((await loadConfiguration(home, root)).loaded, [join(home, '.env')]);
@@ -137,5 +138,26 @@ test('invalid profile files fail before applying any base values', async () => {
   } finally {
     if (previous === undefined) delete process.env[key]; else process.env[key] = previous;
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('configuration provenance follows profile and process precedence without recording secret values', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'harness-config-provenance-'));
+  const root = await mkdtemp(join(tmpdir(), 'harness-project-provenance-'));
+  const before = { ...process.env };
+  try {
+    delete process.env.MODEL; delete process.env.MAX_STEPS; delete process.env.EXECUTION_PROFILE;
+    await writeFile(join(home, '.env'), 'MODEL=base\nMAX_STEPS=10\nPRIVATE_VALUE=SECRET\n');
+    await writeFile(join(home, '.env.standard'), 'MODEL=profile\n');
+    process.env.MAX_STEPS = '17';
+    const result = await loadConfiguration(home, root);
+    assert.equal(result.sources.MODEL, 'home.profile');
+    assert.equal(result.sources.MAX_STEPS, 'environment');
+    assert.equal(result.sources.PRIVATE_VALUE, undefined);
+    assert.doesNotMatch(JSON.stringify(result.sources), /SECRET/);
+  } finally {
+    for (const key of Object.keys(process.env)) if (!(key in before)) delete process.env[key];
+    Object.assign(process.env, before);
+    await rm(home, { recursive: true, force: true }); await rm(root, { recursive: true, force: true });
   }
 });

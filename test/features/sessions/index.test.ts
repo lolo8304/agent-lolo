@@ -186,3 +186,35 @@ test('recovery keeps finished results and adds unknown outcomes only for unfinis
   assert.deepEqual(recoverHistory(recovered), recovered);
   assert.equal(history[1].content.length, 1);
 });
+
+test('CLI accepts an initial command and rejects missing or empty prompts', () => {
+  for (const flag of ['--command', '-c']) {
+    assert.equal(cliOptions([flag, 'Explain this repository']).command, 'Explain this repository');
+    for (const args of [[flag], [flag, ''], [flag, '  '], [flag, 'hello', '--list'], [flag, 'hello', '--clean'], [flag, 'hello', '--help']]) assert.throws(() => cliOptions(args));
+  }
+  assert.equal(cliOptions(['--command=hello']).command, 'hello');
+  assert.equal(cliOptions(['-s', '123e4567-e89b-42d3-a456-426614174000', '-c', 'continue']).command, 'continue');
+});
+
+test('telemetry reports accept only a UUID and cannot be combined with execution or session mutation', () => {
+  const id = '99560fbe-74c4-4f48-a8f6-c3df9f20b5da';
+  assert.equal(cliOptions(['--telemetry', id]).telemetry, id);
+  for (const args of [['--telemetry', '../secret'], ['--telemetry', id, '--clean'], ['--telemetry', id, '-s', id], ['--telemetry', id, '-c', 'task'], ['--telemetry', id, '--list']]) assert.throws(() => cliOptions(args));
+});
+
+test('task state checkpoints are validated, private, and optional for old sessions', async () => {
+  const { TaskProgress } = await import('../../../src/features/task/index.ts');
+  const home = await mkdtemp(join(tmpdir(), 'harness-task-'));
+  try {
+    const session = await Session.open({ model: 'fixture', home });
+    const task = new TaskProgress({ requiredTargets: ['unit'] }); task.start('Fix fixture'); task.finish();
+    session.setTask(task.snapshot!);
+    await session.save([{ role: 'user', content: 'Fix fixture' }]);
+    assert.deepEqual(await listSessions(home), []);
+    await session.save([{ role: 'user', content: 'Fix fixture' }, { role: 'assistant', content: 'Blocked' }]);
+    const restored = await Session.open({ id: session.data.id, model: '', home });
+    assert.equal(restored.data.task?.state, 'blocked'); assert.equal(restored.data.task?.checks[0].target, 'unit');
+    const copy = task.snapshot!; copy.state = 'completed'; assert.equal(session.data.task?.state, 'blocked');
+    assert.throws(() => session.setTask({ ...copy, state: 'invalid' } as never));
+  } finally { await rm(home, { recursive: true, force: true }); }
+});
